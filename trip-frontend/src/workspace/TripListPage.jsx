@@ -1,0 +1,261 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import api from '../services/api';
+import AppsMenu from '../components/AppsMenu';
+import { formatRange } from './tripModel';
+
+export default function TripListPage() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [trips, setTrips] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [title, setTitle] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
+
+  const loadTrips = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await api.json('/api/trips/trips/');
+      const list = Array.isArray(data) ? data : data?.results || [];
+      setTrips(list);
+    } catch (err) {
+      setError(err.message || 'Failed to load trips');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Handle ?invite=<token> auto-resolution
+  useEffect(() => {
+    const inviteToken = searchParams.get('invite');
+    if (!inviteToken) return;
+    let active = true;
+    api
+      .json(`/api/trips/shares/resolve-invite/?token=${encodeURIComponent(inviteToken)}`)
+      .then((res) => {
+        if (!active) return;
+        if (res?.trip_id) {
+          navigate(`/trips/${res.trip_id}/itinerary`, { replace: true });
+        } else {
+          setSearchParams({}, { replace: true });
+          loadTrips();
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Could not accept invite');
+      });
+    return () => {
+      active = false;
+    };
+  }, [searchParams, navigate, setSearchParams, loadTrips]);
+
+  useEffect(() => {
+    loadTrips();
+  }, [loadTrips]);
+
+  const handleCreateTrip = async (e) => {
+    e.preventDefault();
+    if (!title.trim() || creating) return;
+    setCreating(true);
+    setError('');
+    try {
+      const created = await api.json('/api/trips/trips/', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: title.trim(),
+          start_date: startDate || null,
+          end_date: endDate || null,
+        }),
+      });
+      if (created?.id) {
+        navigate(`/trips/${created.id}/itinerary`);
+      } else {
+        await loadTrips();
+        setShowCreate(false);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleImportZip = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    setError('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const data = await api.json('/api/trips/trips/import/', { method: 'POST', body: fd });
+      const firstId = data?.trip_id || data?.id || data?.trips?.[0]?.id;
+      if (firstId) {
+        navigate(`/trips/${firstId}/itinerary`);
+      } else {
+        await loadTrips();
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleExportAll = async () => {
+    try {
+      const res = await api.fetch('/api/trips/trips/export-all/');
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'all-trips.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-surface-subtle text-ink">
+      {/* Top Bar */}
+      <header className="flex h-14 items-center justify-between border-b border-border bg-surface px-4">
+        <div className="flex items-center gap-2.5">
+          <AppsMenu />
+          <h1 className="text-sm font-semibold text-ink">Trips</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="cursor-pointer rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-subtle">
+            {importing ? 'Importing…' : 'Import .zip'}
+            <input type="file" accept=".zip" onChange={handleImportZip} disabled={importing} className="hidden" />
+          </label>
+          {trips.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportAll}
+              className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-subtle"
+            >
+              Export all
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowCreate((v) => !v)}
+            className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-surface hover:opacity-90"
+          >
+            + New Trip
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-6 py-8">
+        {error && (
+          <div className="mb-4 rounded-md bg-danger-soft px-3 py-2 text-xs text-danger">
+            {error}
+          </div>
+        )}
+
+        {showCreate && (
+          <form onSubmit={handleCreateTrip} className="mb-6 border-y border-border bg-surface px-5 py-4 space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              Create a New Trip
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-3">
+                <input
+                  autoFocus
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Trip title (e.g. Japan Autumn 2026)"
+                  className="w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-ink-muted">Start date</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-ink"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-ink-muted">End date</label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-ink"
+                />
+              </div>
+              <div className="flex items-end justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreate(false)}
+                  className="rounded-md px-3 py-1.5 text-xs text-ink-muted hover:text-ink"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating || !title.trim()}
+                  className="rounded-md bg-accent px-3.5 py-1.5 text-xs font-medium text-surface disabled:opacity-50"
+                >
+                  {creating ? 'Creating…' : 'Create'}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {loading ? (
+          <div className="py-12 text-center text-xs text-ink-muted">Loading trips…</div>
+        ) : trips.length === 0 ? (
+          <div className="border-y border-border bg-surface px-6 py-12 text-center">
+            <p className="text-sm font-medium text-ink">No trips yet</p>
+            <p className="mt-1 text-xs text-ink-muted">
+              Create your first trip or import a .zip archive to get started.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-border border-y border-border bg-surface">
+            {trips.map((trip) => (
+              <Link
+                key={trip.id}
+                to={`/trips/${trip.id}/itinerary`}
+                className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-surface-subtle"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-semibold text-ink">{trip.title}</span>
+                    {trip.my_role && trip.my_role !== 'owner' && (
+                      <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] text-ink-muted">
+                        {trip.my_role}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 text-xs text-ink-muted">
+                    {formatRange(trip.start_date, trip.end_date)}
+                  </div>
+                </div>
+                <span className="shrink-0 text-xs text-ink-muted">Open →</span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

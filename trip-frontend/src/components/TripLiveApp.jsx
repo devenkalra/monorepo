@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   dayDiff, epochToZoned, loadCityIndex, localZone, searchCities, zoneAbbr, zoneCity, zonedToEpoch,
 } from '@bldrdojo/timezones';
@@ -9,6 +11,7 @@ import { getLoginUrl } from '../utils/apiUrl';
 import AppsMenu from './AppsMenu';
 import {
   buildCommentIndex,
+  CommentCountButton,
   CommentsDrawer,
   ShareTripModal,
 } from './TripCollaboration';
@@ -1174,6 +1177,189 @@ function DayDrawer({ state, legs, lodgings, zones, defaultDate, saving, onClose,
   );
 }
 
+const REPORT_TYPES = [
+  { id: 'summary', label: 'Summary', hint: 'One line per day with its title and notes.' },
+  { id: 'full', label: 'Full', hint: 'Pick the sections to include.' },
+  { id: 'expenses', label: 'Expenses', hint: 'Totals by category and person, then every priced item.' },
+];
+
+const REPORT_SECTIONS = [
+  { id: 'overview', label: 'Overview (day summary)' },
+  { id: 'days', label: 'Day by day' },
+  { id: 'todos', label: 'To Dos' },
+  { id: 'expenses', label: 'Expenses' },
+];
+
+function TripReportModal({ trip, onClose }) {
+  const [choice, setChoice] = useState({ type: 'full', sections: ['overview', 'days', 'todos'] });
+  const [generated, setGenerated] = useState(null);
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [raw, setRaw] = useState(false);
+  const [copied, setCopied] = useState('');
+  const formattedRef = useRef(null);
+
+  const toggleSection = (id) => setChoice((c) => ({
+    ...c,
+    sections: c.sections.includes(id) ? c.sections.filter((s) => s !== id) : [...c.sections, id],
+  }));
+
+  useEffect(() => {
+    if (!generated) return undefined;
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    const params = new URLSearchParams({ type: generated.type });
+    if (generated.type === 'full') {
+      params.set('sections', REPORT_SECTIONS.map((s) => s.id).filter((id) => generated.sections.includes(id)).join(','));
+    }
+    api.json(`/api/trips/trips/${trip.id}/report/?${params}`)
+      .then((data) => { if (!cancelled) setReport(data); })
+      .catch((err) => { if (!cancelled) setError(err.message || 'Failed to generate report'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [trip.id, generated]);
+
+  const flashCopied = (which) => {
+    setCopied(which);
+    setTimeout(() => setCopied(''), 1600);
+  };
+
+  const copyMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(report.markdown);
+      flashCopied('md');
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const copyForEmail = async () => {
+    const node = formattedRef.current?.cloneNode(true);
+    if (!node) return;
+    node.querySelectorAll('input[type="checkbox"]').forEach((box) => box.replaceWith(box.checked ? '☑ ' : '☐ '));
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([node.innerHTML], { type: 'text/html' }),
+        'text/plain': new Blob([report.markdown], { type: 'text/plain' }),
+      })]);
+      flashCopied('email');
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const downloadMd = () => {
+    const url = URL.createObjectURL(new Blob([report.markdown], { type: 'text/markdown' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = report.filename || `${trip.title || 'trip'}-report.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const canGenerate = choice.type !== 'full' || choice.sections.length > 0;
+  const typeLabel = REPORT_TYPES.find((t) => t.id === generated?.type)?.label || 'Trip';
+
+  return (
+    <div className="tm-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="Trip Report">
+      <div className={`tm-doc-modal${generated ? ' tm-report-modal-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
+        <div className="tm-drawer-head">
+          <div>
+            <span className="tm-eyebrow">Report</span>
+            <h2>{generated ? `${typeLabel} report · ${trip.title}` : `Generate report · ${trip.title}`}</h2>
+          </div>
+          <button type="button" className="tm-close-btn" onClick={onClose} aria-label="Close">×</button>
+        </div>
+
+        {!generated ? (
+          <form
+            className="tm-drawer-form"
+            onSubmit={(e) => { e.preventDefault(); if (canGenerate) { setReport(null); setGenerated({ ...choice }); } }}
+          >
+            <div className="tm-drawer-body tm-form-fields">
+              <div className="tm-report-options" role="radiogroup" aria-label="Report type">
+                {REPORT_TYPES.map((t) => (
+                  <label key={t.id} className={`tm-report-opt${choice.type === t.id ? ' is-active' : ''}`}>
+                    <input
+                      type="radio"
+                      name="report-type"
+                      checked={choice.type === t.id}
+                      onChange={() => setChoice((c) => ({ ...c, type: t.id }))}
+                    />
+                    <div>
+                      <strong>{t.label}</strong>
+                      <span className="tm-muted">{t.hint}</span>
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              {choice.type === 'full' && (
+                <div className="tm-report-sections">
+                  <span className="tm-day-kicker" style={{ marginBottom: 6 }}>Sections</span>
+                  <div className="tm-report-checks">
+                    {REPORT_SECTIONS.map((s) => (
+                      <label key={s.id} className="tm-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={choice.sections.includes(s.id)}
+                          onChange={() => toggleSection(s.id)}
+                        />
+                        <span>{s.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="tm-drawer-foot">
+              <span />
+              <div className="tm-foot-right">
+                <button type="button" className="tm-btn-ghost" onClick={onClose}>Cancel</button>
+                <button type="submit" className="tm-btn-primary" disabled={!canGenerate}>Generate</button>
+              </div>
+            </div>
+          </form>
+        ) : (
+          <>
+            <div className="tm-drawer-body tm-report-body">
+              {loading && <p className="tm-muted">Building report…</p>}
+              {error && <div className="tm-alert-error"><span>{error}</span></div>}
+              {report && raw && <pre className="tm-report-raw">{report.markdown}</pre>}
+              {report && (
+                <div ref={formattedRef} hidden={raw} className="tm-report-md">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
+                </div>
+              )}
+            </div>
+            <div className="tm-drawer-foot" style={{ flexWrap: 'wrap' }}>
+              <button type="button" className="tm-btn-ghost" onClick={() => setGenerated(null)}>← Back</button>
+              <div className="tm-foot-right" style={{ flexWrap: 'wrap' }}>
+                <button type="button" className="tm-tool-btn" disabled={!report} onClick={() => setRaw((v) => !v)}>
+                  {raw ? 'Formatted' : 'Markdown'}
+                </button>
+                <button type="button" className="tm-tool-btn" disabled={!report} onClick={copyForEmail}>
+                  {copied === 'email' ? 'Copied!' : 'Copy for email'}
+                </button>
+                <button type="button" className="tm-tool-btn" disabled={!report} onClick={copyMarkdown}>
+                  {copied === 'md' ? 'Copied!' : 'Copy .md'}
+                </button>
+                <button type="button" className="tm-tool-btn" disabled={!report} onClick={downloadMd}>
+                  Download .md
+                </button>
+                <button type="button" className="tm-btn-primary tm-btn-sm" onClick={onClose}>Close</button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SimpleModal({ title, onClose, onSubmit, saving, submitLabel = 'Save', children }) {
   return (
     <div className="tm-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label={title}>
@@ -1298,7 +1484,15 @@ export default function TripLiveApp() {
   const [showCreateLodging, setShowCreateLodging] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showCommentsDrawer, setShowCommentsDrawer] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
   const [commentScope, setCommentScope] = useState('all');
+
+  // To-dos state
+  const [todoStatusFilter, setTodoStatusFilter] = useState('open'); // open | done | all
+  const [todoCatFilter, setTodoCatFilter] = useState('all');
+  const [todoDraft, setTodoDraft] = useState({ text: '', category: '', day_id: '' });
+  const [editingTodoId, setEditingTodoId] = useState(null);
+  const [editingTodoText, setEditingTodoText] = useState('');
 
   // Form states for simple modals
   const [tripForm, setTripForm] = useState({ title: '', description: '', start_date: '', end_date: '', timezone: '', generate_days: true });
@@ -1378,6 +1572,28 @@ export default function TripLiveApp() {
     () => buildCommentIndex(rawTrip?.comments || []),
     [rawTrip?.comments],
   );
+
+  const openComments = useCallback((scope = 'all') => {
+    setCommentScope(scope);
+    setShowCommentsDrawer(true);
+  }, []);
+
+  const todos = useMemo(
+    () => [...(rawTrip?.todos || [])].sort((a, b) => (a.done - b.done) || (a.sort_order - b.sort_order) || (a.id - b.id)),
+    [rawTrip?.todos],
+  );
+  const openTodoCount = useMemo(() => todos.filter((t) => !t.done).length, [todos]);
+  const todoCategories = useMemo(() => {
+    const set = new Set();
+    for (const t of todos) if (t.category) set.add(t.category);
+    return [...set].sort();
+  }, [todos]);
+  const filteredTodos = useMemo(() => todos.filter((t) => {
+    if (todoStatusFilter === 'open' && t.done) return false;
+    if (todoStatusFilter === 'done' && !t.done) return false;
+    if (todoCatFilter !== 'all' && (t.category || 'General') !== todoCatFilter) return false;
+    return true;
+  }), [todos, todoStatusFilter, todoCatFilter]);
 
   // Derived Itinerary selections
   const allDays = vm?.allDays || [];
@@ -1825,6 +2041,66 @@ export default function TripLiveApp() {
     }, 'Stay added');
   };
 
+  const handleCreateTodo = async (e) => {
+    e.preventDefault();
+    if (!rawTrip || !todoDraft.text.trim()) return;
+    await runMutation(async () => {
+      await api.json('/api/trips/todos/', {
+        method: 'POST',
+        body: JSON.stringify({
+          trip_id: rawTrip.id,
+          text: todoDraft.text.trim(),
+          category: todoDraft.category.trim(),
+          day_id: todoDraft.day_id ? Number(todoDraft.day_id) : null,
+        }),
+      });
+      setTodoDraft((prev) => ({ ...prev, text: '' }));
+    }, 'To-do added');
+  };
+
+  const handleToggleTodo = async (todo) => {
+    await runMutation(async () => {
+      await api.json(`/api/trips/todos/${todo.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ done: !todo.done }),
+      });
+    });
+  };
+
+  const handleSaveTodoEdit = async (todoId) => {
+    if (!editingTodoText.trim()) return;
+    await runMutation(async () => {
+      await api.json(`/api/trips/todos/${todoId}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ text: editingTodoText.trim() }),
+      });
+      setEditingTodoId(null);
+      setEditingTodoText('');
+    }, 'To-do updated');
+  };
+
+  const handleDeleteTodo = async (todoId) => {
+    await runMutation(async () => {
+      await api.json(`/api/trips/todos/${todoId}/`, { method: 'DELETE' });
+    }, 'To-do deleted');
+  };
+
+  const handleLeaveTrip = async () => {
+    if (!rawTrip) return;
+    if (!window.confirm(`Leave "${rawTrip.title}"? You will lose access unless re-invited.`)) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.json(`/api/trips/trips/${rawTrip.id}/leave/`, { method: 'POST' });
+      backToList();
+      showToast('Left trip');
+    } catch (err) {
+      setError(err.message || 'Could not leave trip');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleExportZip = async (url, filename) => {
     try {
       const res = await api.fetch(url);
@@ -2079,13 +2355,29 @@ export default function TripLiveApp() {
                 <button
                   type="button"
                   className="tm-tool-btn"
-                  onClick={() => { setCommentScope('all'); setShowCommentsDrawer(true); }}
+                  onClick={() => setShowReportModal(true)}
                 >
-                  Comments{commentIndex.totalOpen > 0 ? ` (${commentIndex.totalOpen})` : ''}
+                  Report
                 </button>
-                {isOwner && (
+                <button
+                  type="button"
+                  className={`tm-tool-btn${commentIndex.openThreads > 0 ? ' is-active' : ''}`}
+                  onClick={() => openComments('all')}
+                >
+                  Comments{commentIndex.openThreads > 0 ? ` (${commentIndex.openThreads})` : ''}
+                </button>
+                {isOwner ? (
                   <button type="button" className="tm-tool-btn" onClick={() => setShowShareModal(true)}>
-                    Share{rawTrip.share_count > 0 ? ` (${rawTrip.share_count})` : ''}
+                    Share{rawTrip.share_count > 0 ? ` (${rawTrip.share_count})` : rawTrip.public_enabled ? ' · Link' : ''}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="tm-tool-btn"
+                    title={`Shared with you as ${rawTrip.my_role} · Click to leave trip`}
+                    onClick={handleLeaveTrip}
+                  >
+                    Shared ({rawTrip.my_role}) · Leave
                   </button>
                 )}
                 <button
@@ -2107,6 +2399,7 @@ export default function TripLiveApp() {
               { id: 'summary', label: 'Summary' },
               { id: 'itinerary', label: 'Itinerary' },
               { id: 'ideas', label: 'Ideas', count: vm?.ideas.length || 0 },
+              { id: 'todos', label: 'To-dos', count: openTodoCount > 0 ? openTodoCount : (todos.length || null) },
               { id: 'bookings', label: 'Bookings', badge: bookingCounts.tobook ? `${bookingCounts.tobook} to book` : null },
               { id: 'documents', label: 'Documents', count: vm?.documents.length || 0 },
             ].map((tab) => (
@@ -2232,6 +2525,14 @@ export default function TripLiveApp() {
                                   <span>·</span>
                                   <span className="tm-leg-stay-pill">🛏 {leg.stay}</span>
                                 </>
+                              )}
+                              {!leg.isVirtual && (
+                                <CommentCountButton
+                                  openCount={commentIndex.openByKey[`leg:${leg.id}`] || 0}
+                                  totalCount={commentIndex.totalByKey[`leg:${leg.id}`] || 0}
+                                  label={leg.name}
+                                  onClick={() => openComments({ type: 'leg', id: leg.id })}
+                                />
                               )}
                             </div>
                           </div>
@@ -2491,15 +2792,25 @@ export default function TripLiveApp() {
                                 {leg.stay && <span className="tm-leg-bar-stay">🛏 {leg.stay}</span>}
                               </button>
 
-                              {!isLegCollapsed && legDays.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="tm-link-inline"
-                                  onClick={() => toggleLegDays(!legAllDaysCollapsed)}
-                                >
-                                  {legAllDaysCollapsed ? 'Expand days' : 'Collapse days'}
-                                </button>
-                              )}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                {!leg.isVirtual && (
+                                  <CommentCountButton
+                                    openCount={commentIndex.openByKey[`leg:${leg.id}`] || 0}
+                                    totalCount={commentIndex.totalByKey[`leg:${leg.id}`] || 0}
+                                    label={leg.name}
+                                    onClick={() => openComments({ type: 'leg', id: leg.id })}
+                                  />
+                                )}
+                                {!isLegCollapsed && legDays.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="tm-link-inline"
+                                    onClick={() => toggleLegDays(!legAllDaysCollapsed)}
+                                  >
+                                    {legAllDaysCollapsed ? 'Expand days' : 'Collapse days'}
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
                             {!isLegCollapsed && (
@@ -2555,6 +2866,12 @@ export default function TripLiveApp() {
                                         <div className="tm-day-crud">
                                           {isCollapsed && <span className="tm-day-count">{day.stops.length} items</span>}
                                           {day.stay && <span className="tm-leg-stay-pill">🛏 {day.stay}</span>}
+                                          <CommentCountButton
+                                            openCount={commentIndex.openByKey[`day:${day.id}`] || 0}
+                                            totalCount={commentIndex.totalByKey[`day:${day.id}`] || 0}
+                                            label={`Day ${day.num}`}
+                                            onClick={() => openComments({ type: 'day', id: day.id })}
+                                          />
                                           {canEdit && !isCollapsed && (
                                             <button
                                               type="button"
@@ -2665,42 +2982,50 @@ export default function TripLiveApp() {
                                                     </div>
                                                   </button>
 
-                                                  {canEdit && (
-                                                    <div className="tm-item-crud">
-                                                      <button
-                                                        type="button"
-                                                        disabled={itemIdx === 0 || saving}
-                                                        title="Move up"
-                                                        onClick={() => handleMoveStop(stop.id, 'up')}
-                                                      >
-                                                        ↑
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        disabled={itemIdx === day.stops.length - 1 || saving}
-                                                        title="Move down"
-                                                        onClick={() => handleMoveStop(stop.id, 'down')}
-                                                      >
-                                                        ↓
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        title="Edit"
-                                                        onClick={() => setEditingActivityState({ day, leg, stop, isIdea: false })}
-                                                      >
-                                                        Edit
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        className="is-danger"
-                                                        title="Delete"
-                                                        disabled={saving}
-                                                        onClick={() => handleDeleteStop(stop.id)}
-                                                      >
-                                                        ×
-                                                      </button>
-                                                    </div>
-                                                  )}
+                                                  <div className="tm-item-crud">
+                                                    <CommentCountButton
+                                                      openCount={commentIndex.openByKey[`stop:${stop.id}`] || 0}
+                                                      totalCount={commentIndex.totalByKey[`stop:${stop.id}`] || 0}
+                                                      label={stop.text}
+                                                      onClick={() => openComments({ type: 'stop', id: stop.id })}
+                                                    />
+                                                    {canEdit && (
+                                                      <>
+                                                        <button
+                                                          type="button"
+                                                          disabled={itemIdx === 0 || saving}
+                                                          title="Move up"
+                                                          onClick={() => handleMoveStop(stop.id, 'up')}
+                                                        >
+                                                          ↑
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          disabled={itemIdx === day.stops.length - 1 || saving}
+                                                          title="Move down"
+                                                          onClick={() => handleMoveStop(stop.id, 'down')}
+                                                        >
+                                                          ↓
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          title="Edit"
+                                                          onClick={() => setEditingActivityState({ day, leg, stop, isIdea: false })}
+                                                        >
+                                                          Edit
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          className="is-danger"
+                                                          title="Delete"
+                                                          disabled={saving}
+                                                          onClick={() => handleDeleteStop(stop.id)}
+                                                        >
+                                                          ×
+                                                        </button>
+                                                      </>
+                                                    )}
+                                                  </div>
                                                 </li>
                                               );
                                             })}
@@ -2955,6 +3280,184 @@ export default function TripLiveApp() {
               </div>
             )}
 
+            {/* ================= TO-DOS TAB ================= */}
+            {section === 'todos' && (
+              <div className="tm-section-stack">
+                <div className="tm-itin-toolbar">
+                  <div>
+                    <h2 style={{ margin: '0 0 2px', fontSize: 18 }}>To-dos</h2>
+                    <p className="tm-muted" style={{ margin: 0 }}>
+                      {openTodoCount} open · {todos.length - openTodoCount} done
+                    </p>
+                  </div>
+                  <div className="tm-segmented" role="tablist" aria-label="Filter to-dos">
+                    {[
+                      { id: 'open', label: `Open (${openTodoCount})` },
+                      { id: 'done', label: `Done (${todos.length - openTodoCount})` },
+                      { id: 'all', label: `All (${todos.length})` },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={todoStatusFilter === f.id}
+                        className={todoStatusFilter === f.id ? 'is-active' : ''}
+                        onClick={() => setTodoStatusFilter(f.id)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {canEdit && (
+                  <form className="tm-todo-add-bar" onSubmit={handleCreateTodo}>
+                    <input
+                      type="text"
+                      className="tm-todo-text-input"
+                      placeholder="Add a to-do (e.g., Renew passport, Book airport transfer)…"
+                      value={todoDraft.text}
+                      onChange={(e) => setTodoDraft((p) => ({ ...p, text: e.target.value }))}
+                    />
+                    <input
+                      type="text"
+                      className="tm-todo-cat-input"
+                      placeholder="Category"
+                      list="tm-todo-cats"
+                      value={todoDraft.category}
+                      onChange={(e) => setTodoDraft((p) => ({ ...p, category: e.target.value }))}
+                    />
+                    <datalist id="tm-todo-cats">
+                      {todoCategories.map((c) => <option key={c} value={c} />)}
+                    </datalist>
+                    {allDays.length > 0 && (
+                      <select
+                        aria-label="Link to day"
+                        value={todoDraft.day_id}
+                        onChange={(e) => setTodoDraft((p) => ({ ...p, day_id: e.target.value }))}
+                      >
+                        <option value="">Trip-wide</option>
+                        {allDays.map(({ day }) => (
+                          <option key={day.id} value={day.id}>Day {day.num} ({day.shortDate})</option>
+                        ))}
+                      </select>
+                    )}
+                    <button type="submit" className="tm-btn-primary tm-btn-sm" disabled={saving || !todoDraft.text.trim()}>
+                      + Add
+                    </button>
+                  </form>
+                )}
+
+                {todoCategories.length > 0 && (
+                  <div className="tm-ideas-leg-pills" role="group" aria-label="Filter to-dos by category">
+                    <button
+                      type="button"
+                      className={`tm-idea-pill${todoCatFilter === 'all' ? ' is-active' : ''}`}
+                      onClick={() => setTodoCatFilter('all')}
+                    >
+                      All categories
+                    </button>
+                    {todoCategories.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className={`tm-idea-pill${todoCatFilter === c ? ' is-active' : ''}`}
+                        onClick={() => setTodoCatFilter(c)}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {filteredTodos.length === 0 ? (
+                  <p className="tm-muted" style={{ padding: '18px 4px' }}>
+                    {todos.length === 0 ? 'No to-dos yet — add one above.' : 'No to-dos match this filter.'}
+                  </p>
+                ) : (
+                  <ul className="tm-todo-list">
+                    {filteredTodos.map((todo) => {
+                      const linkedDay = todo.day_id ? allDays.find((d) => d.day.id === todo.day_id)?.day : null;
+                      const isEditing = editingTodoId === todo.id;
+                      return (
+                        <li key={todo.id} className={`tm-todo-row${todo.done ? ' is-done' : ''}`}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(todo.done)}
+                            disabled={!canEdit || saving}
+                            onChange={() => handleToggleTodo(todo)}
+                            aria-label={`Mark "${todo.text}" ${todo.done ? 'open' : 'done'}`}
+                          />
+                          <div className="tm-todo-main">
+                            {isEditing ? (
+                              <form
+                                className="tm-todo-edit-inline"
+                                onSubmit={(e) => { e.preventDefault(); handleSaveTodoEdit(todo.id); }}
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingTodoText}
+                                  onChange={(e) => setEditingTodoText(e.target.value)}
+                                  onKeyDown={(e) => { if (e.key === 'Escape') setEditingTodoId(null); }}
+                                />
+                                <button type="submit" className="tm-tool-btn tm-btn-xs" disabled={saving}>Save</button>
+                                <button type="button" className="tm-tool-btn tm-btn-xs" onClick={() => setEditingTodoId(null)}>Cancel</button>
+                              </form>
+                            ) : (
+                              <span
+                                className="tm-todo-label"
+                                onDoubleClick={() => {
+                                  if (!canEdit) return;
+                                  setEditingTodoId(todo.id);
+                                  setEditingTodoText(todo.text);
+                                }}
+                              >
+                                {todo.text}
+                              </span>
+                            )}
+                            <div className="tm-todo-meta">
+                              {todo.category && <span className="tm-chip-subtle">{todo.category}</span>}
+                              {linkedDay && (
+                                <button
+                                  type="button"
+                                  className="tm-link-inline"
+                                  style={{ fontSize: 11.5 }}
+                                  onClick={() => jumpToItinerary(linkedDay.id)}
+                                >
+                                  Day {linkedDay.num} ({linkedDay.shortDate})
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {canEdit && !isEditing && (
+                            <div className="tm-todo-actions">
+                              <button
+                                type="button"
+                                className="tm-tool-btn tm-btn-xs"
+                                onClick={() => { setEditingTodoId(todo.id); setEditingTodoText(todo.text); }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="tm-idea-remove"
+                                title="Delete to-do"
+                                disabled={saving}
+                                onClick={() => handleDeleteTodo(todo.id)}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
             {/* ================= BOOKINGS TAB ================= */}
             {section === 'bookings' && (
               <div className="tm-section-stack">
@@ -2994,6 +3497,12 @@ export default function TripLiveApp() {
                               </div>
                               <div className="tm-booking-right">
                                 {b.price && <span className="tm-price">{b.price}</span>}
+                                <CommentCountButton
+                                  openCount={commentIndex.openByKey[`${b.entityType}:${b.id}`] || 0}
+                                  totalCount={commentIndex.totalByKey[`${b.entityType}:${b.id}`] || 0}
+                                  label={b.title}
+                                  onClick={() => openComments({ type: b.entityType, id: b.id })}
+                                />
                                 {canEdit ? (
                                   <select
                                     className={`tm-status-select is-${b.status}`}
@@ -3212,6 +3721,13 @@ export default function TripLiveApp() {
             <input type="text" value={lodgingForm.address} onChange={(e) => setLodgingForm((p) => ({ ...p, address: e.target.value }))} />
           </label>
         </SimpleModal>
+      )}
+
+      {showReportModal && rawTrip && (
+        <TripReportModal
+          trip={rawTrip}
+          onClose={() => setShowReportModal(false)}
+        />
       )}
 
       {showShareModal && rawTrip && (
