@@ -771,9 +771,11 @@ class TripDayViewSet(TripAccessMixin, viewsets.ModelViewSet):
                 stop_id = raw.get('id')
                 instance = existing.get(stop_id) if stop_id else None
                 if instance is None:
-                    payload['cat'] = {TripStop.KIND_TRAVEL: 'Travel', TripStop.KIND_EVENT: 'Event'}.get(
-                        payload['kind'], 'Sight'
-                    )
+                    payload['cat'] = {
+                        TripStop.KIND_TRAVEL: 'Travel',
+                        TripStop.KIND_EVENT: 'Event',
+                        TripStop.KIND_FOOD: 'Food',
+                    }.get(payload['kind'], 'Sight')
                     serializer = TripStopSerializer(data=payload, context={'request': request})
                 else:
                     serializer = TripStopSerializer(

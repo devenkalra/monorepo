@@ -321,6 +321,7 @@ export default function TripTableView() {
         >
           <option value="all">All types</option>
           <option value="activity">Activity</option>
+          <option value="food">Food</option>
           <option value="travel">Travel</option>
           <option value="event">Event</option>
         </select>

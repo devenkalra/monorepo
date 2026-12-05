@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../shared-frontend/nudges/src";
 
 @theme {
   --color-surface: #ffffff;

@@ -107,6 +107,7 @@ const TYPE_PILL = {
   travel: 'border-sky-200 bg-sky-50 text-sky-800',
   activity: 'border-teal-200 bg-teal-50 text-teal-800',
   event: 'border-violet-200 bg-violet-50 text-violet-800',
+  food: 'border-amber-200 bg-amber-50 text-amber-800',
 };
 
 const BOOKING_PILL = {
@@ -281,6 +282,7 @@ export default function TripReportView({ vm, onInspect }) {
     const byCategory = {
       stays: new Map(),
       travel: new Map(),
+      food: new Map(),
       activities: new Map(),
       events: new Map(),
     };
@@ -299,6 +301,7 @@ export default function TripReportView({ vm, onInspect }) {
       addCurrency(total, amt, cur);
       if (s.stop_type === 'travel') addCurrency(byCategory.travel, amt, cur);
       else if (s.stop_type === 'event') addCurrency(byCategory.events, amt, cur);
+      else if (s.stop_type === 'food') addCurrency(byCategory.food, amt, cur);
       else addCurrency(byCategory.activities, amt, cur);
 
       const legKey = s.leg ? `leg-${s.leg.id}` : 'leg-unassigned';
@@ -964,7 +967,9 @@ export default function TripReportView({ vm, onInspect }) {
                                                   ? 'bg-sky-500'
                                                   : s.stop_type === 'event'
                                                     ? 'bg-violet-500'
-                                                    : 'bg-teal-600'
+                                                    : s.stop_type === 'food'
+                                                      ? 'bg-amber-500'
+                                                      : 'bg-teal-600'
                                               }`}
                                             />
                                             <span className="font-medium text-ink">{s.title}</span>
@@ -1396,6 +1401,7 @@ export default function TripReportView({ vm, onInspect }) {
                     {[
                       ['Stays & Lodging', budget.byCategory.stays],
                       ['Travel & Transit', budget.byCategory.travel],
+                      ['Food & Dining', budget.byCategory.food],
                       ['Activities', budget.byCategory.activities],
                       ['Events', budget.byCategory.events],
                     ]

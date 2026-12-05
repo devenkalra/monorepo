@@ -105,6 +105,13 @@ function EntityIcon({ kind, travelMode, className = 'h-5 w-5 shrink-0' }) {
       </svg>
     );
   }
+  if (kind === 'food') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className}>
+        <path d="M7 3.5v7a2.5 2.5 0 0 0 5 0v-7M9.5 3.5v17M16.5 3.5v17M16.5 3.5c2.2 0 3.5 2 3.5 5s-1.3 4.5-3.5 4.5" />
+      </svg>
+    );
+  }
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className}>
       <path d="M12 20.5s6.5-5.6 6.5-10.8a6.5 6.5 0 1 0-13 0c0 5.2 6.5 10.8 6.5 10.8Z" />
@@ -188,6 +195,19 @@ function ItemPlaceholderArt({ kind, travelMode }) {
           <path d="m24 9 4.3 9.2 10.1 1.3-7.4 7 1.9 10L24 31.6 15.1 36.5l1.9-10-7.4-7 10.1-1.3L24 9Z" fill="#f43f5e" />
           <circle cx="38" cy="12" r="2.2" fill="#f59e0b" />
           <circle cx="11" cy="36" r="1.8" fill="#fb7185" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (kind === 'food') {
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-amber-100 via-orange-50 to-yellow-50">
+        <svg aria-hidden="true" viewBox="0 0 48 48" className="h-9 w-9">
+          <circle cx="24" cy="25" r="11" fill="#fed7aa" stroke="#ea580c" strokeWidth="2.2" />
+          <circle cx="24" cy="25" r="6.5" fill="#fff7ed" />
+          <path d="M10 13v8a2.5 2.5 0 0 0 5 0v-8M12.5 13v22" stroke="#c2410c" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M36 13v22M36 13c2.5 0 4 2.5 4 6s-1.5 5.5-4 5.5" stroke="#c2410c" strokeWidth="2.4" strokeLinecap="round" fill="none" />
         </svg>
       </div>
     );

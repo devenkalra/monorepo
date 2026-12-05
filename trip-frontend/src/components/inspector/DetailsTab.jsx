@@ -886,6 +886,7 @@ function StopDetailsForm({
             <label className={LABEL_CLS}>Type</label>
             <select className={INPUT_CLS} value={stopType} onChange={(e) => setStopType(e.target.value)}>
               <option value="activity">Activity</option>
+              <option value="food">Food</option>
               <option value="travel">Travel</option>
               <option value="event">Event</option>
             </select>
@@ -2053,14 +2054,23 @@ function AddItemPanel({ vm, day, defaultLegId = null, isIdeaMode = false, canEdi
     };
   }, [selectedIdea, day?.id]);
 
+  const guessPlaceKind = (place) => {
+    const cat = (place?.category || '').toLowerCase();
+    if (/(restaurant|cafe|coffee|bakery|bar|pub|bistro|diner|food|pizza|sushi|ramen|steak|grill|ice cream|dessert|tea|brewery|winery|dining)/i.test(cat)) {
+      return 'food';
+    }
+    return 'activity';
+  };
+
   const placeDraftStop = useMemo(() => {
     if (!selectedPlace) return null;
+    const guessedKind = guessPlaceKind(selectedPlace);
     return {
       id: null,
       day_id: isIdeaMode ? null : (day?.id ?? null),
       leg_id: isIdeaMode ? (defaultLegId ?? null) : null,
-      kind: 'activity',
-      stop_type: 'activity',
+      kind: guessedKind,
+      stop_type: guessedKind,
       travel_mode: '',
       text: selectedPlace.name || '',
       title: selectedPlace.name || '',
@@ -2131,7 +2141,7 @@ function AddItemPanel({ vm, day, defaultLegId = null, isIdeaMode = false, canEdi
           trip_id: vm.raw.id,
           day_id: null,
           ...(targetLegId ? { leg_id: targetLegId } : {}),
-          kind: 'activity',
+          kind: guessPlaceKind(place),
           text: place.name || 'Untitled',
           loc: place.address || place.full_address || '',
           ...(place.category ? { cat: place.category } : {}),

@@ -88,6 +88,7 @@ function parseMinutes(hhmm) {
 function typeIcon(stopType) {
   if (stopType === 'travel') return '✈';
   if (stopType === 'event') return '★';
+  if (stopType === 'food') return '🍽';
   return '●';
 }
 
@@ -98,6 +99,11 @@ function stopColors(stopType, isSelected) {
       : 'border-sky-300/90 bg-sky-50/95 text-sky-950 hover:bg-sky-100/90';
   }
   if (stopType === 'event') {
+    return isSelected
+      ? 'border-violet-500 bg-violet-100 text-violet-950 ring-2 ring-violet-400/50'
+      : 'border-violet-300/90 bg-violet-50/95 text-violet-950 hover:bg-violet-100/90';
+  }
+  if (stopType === 'food') {
     return isSelected
       ? 'border-amber-500 bg-amber-100 text-amber-950 ring-2 ring-amber-400/50'
       : 'border-amber-300/90 bg-amber-50/95 text-amber-950 hover:bg-amber-100/90';

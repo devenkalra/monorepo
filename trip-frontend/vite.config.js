@@ -13,6 +13,7 @@ export default defineConfig({
     dedupe: ['react', 'react-dom'],
     alias: {
       '@bldrdojo/markdown-editor': path.resolve(root, '../shared-frontend/markdown-editor/src/index.js'),
+      '@bldrdojo/nudges': path.resolve(root, '../shared-frontend/nudges/src/index.js'),
       '@bldrdojo/timezones': path.resolve(root, '../shared-frontend/timezones/src/index.js'),
       'city-timezones': nm('city-timezones'),
       react: nm('react'),

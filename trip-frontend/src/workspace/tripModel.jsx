@@ -16,6 +16,7 @@ export const STOP_TYPE_LABELS = {
   activity: 'Activity',
   travel: 'Travel',
   event: 'Event',
+  food: 'Food',
 };
 
 const DEFAULT_ZONES = [
@@ -214,7 +215,7 @@ export function parseInspectParam(param) {
   }
   const id = Number(rawId);
   if (!rawType || Number.isNaN(id)) return null;
-  if (rawType === 'travel' || rawType === 'activity' || rawType === 'event') {
+  if (rawType === 'travel' || rawType === 'activity' || rawType === 'event' || rawType === 'food') {
     return { type: 'stop', subType: rawType, id };
   }
   return { type: rawType, id };
@@ -222,7 +223,14 @@ export function parseInspectParam(param) {
 
 export function makeInspectParam(type, id, stopType) {
   if (type === 'stop') {
-    const prefix = stopType === 'travel' ? 'travel' : stopType === 'activity' ? 'activity' : 'stop';
+    const prefix =
+      stopType === 'travel'
+        ? 'travel'
+        : stopType === 'activity'
+          ? 'activity'
+          : stopType === 'food'
+            ? 'food'
+            : 'stop';
     return `${prefix}:${id}`;
   }
   return `${type}:${id}`;

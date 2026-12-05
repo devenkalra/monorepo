@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import AppsMenu from '../components/AppsMenu';
 import { formatRange } from './tripModel';
+import { createSampleTrip } from '../nudges/tripTips';
 
 export default function TripListPage() {
   const navigate = useNavigate();
@@ -16,6 +17,7 @@ export default function TripListPage() {
   const [endDate, setEndDate] = useState('');
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
 
   const loadTrips = useCallback(async () => {
     setLoading(true);
@@ -111,6 +113,24 @@ export default function TripListPage() {
       setError(err.message);
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleLoadSample = async () => {
+    if (loadingSample) return;
+    setLoadingSample(true);
+    setError('');
+    try {
+      const created = await createSampleTrip(api);
+      if (created?.id) {
+        navigate(`/trips/${created.id}/itinerary`);
+      } else {
+        await loadTrips();
+      }
+    } catch (err) {
+      setError(err.message || 'Could not create sample trip');
+    } finally {
+      setLoadingSample(false);
     }
   };
 
@@ -228,11 +248,29 @@ export default function TripListPage() {
         {loading ? (
           <div className="py-12 text-center text-xs text-ink-muted">Loading trips…</div>
         ) : trips.length === 0 ? (
-          <div className="border-y border-border bg-surface px-6 py-12 text-center">
-            <p className="text-sm font-medium text-ink">No trips yet</p>
-            <p className="mt-1 text-xs text-ink-muted">
-              Create your first trip or import a .zip archive to get started.
+          <div className="rounded-2xl border border-border bg-surface px-6 py-12 text-center shadow-2xs">
+            <p className="text-base font-semibold text-ink">Plan your first trip</p>
+            <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-ink-muted">
+              Organize any trip into <strong className="font-semibold text-ink">Legs → Days → Stops</strong>, attach
+              bookings &amp; PDFs, and export a single travel dossier.
             </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowCreate(true)}
+                className="min-h-9 rounded-full bg-accent px-4 text-xs font-medium text-surface hover:opacity-95"
+              >
+                + Create First Trip
+              </button>
+              <button
+                type="button"
+                onClick={handleLoadSample}
+                disabled={loadingSample}
+                className="min-h-9 rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink hover:border-accent disabled:opacity-50"
+              >
+                {loadingSample ? 'Loading sample…' : 'Load Sample Trip'}
+              </button>
+            </div>
           </div>
         ) : (
           <div className="divide-y divide-border border-y border-border bg-surface">

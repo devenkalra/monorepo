@@ -5,7 +5,16 @@ import AppsMenu from '../components/AppsMenu';
 import TripMapPanel from '../components/TripMapPanel';
 import { ShareTripModal } from '../components/TripCollaboration';
 import { EntityInspector } from '../components/inspector';
+import {
+  HelpButton,
+  HelpDrawer,
+  NudgeBanner,
+  NudgeBeacon,
+  NudgeProvider,
+  updateNudgeStore,
+} from '@bldrdojo/nudges';
 import { addDaysIso, buildTripViewModel, makeInspectParam } from './tripModel';
+import { TRIP_SCREEN_LABELS, TRIP_TIPS } from '../nudges/tripTips';
 
 const VIEW_TABS = [
   { to: 'itinerary', label: 'Itinerary' },
@@ -159,6 +168,13 @@ export default function TripSingleCanvasLayout() {
 
   const openMap = useCallback(
     (scope = 'trip') => {
+      updateNudgeStore((prev) => {
+        if (prev.states?.['trips.map.beacon'] === 'completed') return prev;
+        return {
+          ...prev,
+          states: { ...prev.states, 'trips.map.beacon': 'completed' },
+        };
+      });
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -198,6 +214,33 @@ export default function TripSingleCanvasLayout() {
     [vm, inspectParam, setInspect, mapScope, openMap, closeMap, loadTrip, handleInsertDay],
   );
 
+  const activeScreen = useMemo(() => {
+    const seg = location.pathname.split('/').filter(Boolean).pop() || 'itinerary';
+    return TRIP_SCREEN_LABELS[seg] ? seg : 'itinerary';
+  }, [location.pathname]);
+
+  const nudgeContext = useMemo(() => {
+    if (!vm) return {};
+    let maxStopsInDay = 0;
+    for (const d of vm.days) {
+      const count = (d.stops || []).length;
+      if (count > maxStopsInDay) maxStopsInDay = count;
+    }
+    let hoursUntilStart = null;
+    if (vm.raw.start_date) {
+      const startMs = Date.parse(`${vm.raw.start_date}T00:00:00`);
+      if (!Number.isNaN(startMs)) {
+        hoursUntilStart = (startMs - Date.now()) / 3_600_000;
+      }
+    }
+    return {
+      scheduledCount: vm.allScheduledStops.length,
+      maxStopsInDay,
+      hoursUntilStart,
+      navigateTo: (tab) => navigate(`/trips/${vm.raw.id}/${tab}`),
+    };
+  }, [vm, navigate]);
+
   if (loading && !vm) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-surface-subtle text-sm text-ink-muted">
@@ -221,6 +264,7 @@ export default function TripSingleCanvasLayout() {
   }
 
   return (
+    <NudgeProvider app="trips" tips={TRIP_TIPS} screen={activeScreen} context={nudgeContext}>
     <div className="min-h-dvh bg-surface text-ink">
       {/* Sticky Chrome: Compact Top Bar + Single-Row Scrollable View Switcher */}
       <div className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur print:hidden">
@@ -252,25 +296,28 @@ export default function TripSingleCanvasLayout() {
             )}
           </div>
 
-          {/* Right: Map + Share (or Leave) + ⋯ Overflow Menu */}
+          {/* Right: Map + Share (or Leave) + ? Help + ⋯ Overflow Menu */}
           <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => openMap('trip')}
-              aria-pressed={mapScope === 'trip'}
-              title={mapScope === 'trip' ? 'Close trip map' : 'Open trip map'}
-              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors ${
-                mapScope === 'trip'
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-border bg-surface text-ink hover:bg-surface-subtle'
-              }`}
-            >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
-                <path d="M7.5 3.5l5 2 4.5-2v11l-4.5 2-5-2-4.5 2v-11l4.5-2z" strokeLinejoin="round" />
-                <path d="M7.5 3.5v11M12.5 5.5v11" />
-              </svg>
-              <span className="hidden sm:inline">Map</span>
-            </button>
+            <div className="relative inline-flex items-center">
+              <button
+                type="button"
+                onClick={() => openMap('trip')}
+                aria-pressed={mapScope === 'trip'}
+                title={mapScope === 'trip' ? 'Close trip map' : 'Open trip map'}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors ${
+                  mapScope === 'trip'
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-border bg-surface text-ink hover:bg-surface-subtle'
+                }`}
+              >
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+                  <path d="M7.5 3.5l5 2 4.5-2v11l-4.5 2-5-2-4.5 2v-11l4.5-2z" strokeLinejoin="round" />
+                  <path d="M7.5 3.5v11M12.5 5.5v11" />
+                </svg>
+                <span className="hidden sm:inline">Map</span>
+              </button>
+              <NudgeBeacon tipId="trips.map.beacon" align="right" className="-ml-2 -mt-5" />
+            </div>
             {vm.isOwner ? (
               <button
                 type="button"
@@ -293,6 +340,8 @@ export default function TripSingleCanvasLayout() {
                 Leave
               </button>
             ) : null}
+
+            <HelpButton />
 
             {/* ⋯ Overflow Menu */}
             <div ref={menuRef} className="relative">
@@ -389,6 +438,7 @@ export default function TripSingleCanvasLayout() {
               </button>
             </div>
           )}
+          <NudgeBanner />
           <Outlet context={workspaceCtx} />
         </main>
       </div>
@@ -426,6 +476,10 @@ export default function TripSingleCanvasLayout() {
           onChanged={() => loadTrip({ silent: true })}
         />
       )}
+
+      {/* Contextual Help Drawer */}
+      <HelpDrawer screenLabel={TRIP_SCREEN_LABELS[activeScreen]} />
     </div>
+    </NudgeProvider>
   );
 }

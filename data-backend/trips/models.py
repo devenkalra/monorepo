@@ -231,10 +231,12 @@ class TripStop(models.Model):
     KIND_ACTIVITY = 'activity'
     KIND_TRAVEL = 'travel'
     KIND_EVENT = 'event'
+    KIND_FOOD = 'food'
     KIND_CHOICES = (
         (KIND_ACTIVITY, 'Activity'),
         (KIND_TRAVEL, 'Travel'),
         (KIND_EVENT, 'Event'),
+        (KIND_FOOD, 'Food'),
     )
     TRAVEL_FLIGHT = 'flight'
     TRAVEL_DRIVE = 'drive'
