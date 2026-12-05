@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
+import { getLoginUrl } from '../utils/apiUrl';
 import AppsMenu from '../components/AppsMenu';
 import TripMapPanel from '../components/TripMapPanel';
 import { ShareTripModal } from '../components/TripCollaboration';
@@ -56,6 +57,10 @@ export default function TripSingleCanvasLayout() {
       const data = await api.json(`/api/trips/trips/${tripId}/`);
       setRawTrip(data);
     } catch (err) {
+      if (err?.message === 'Unauthorized') {
+        window.location.replace(getLoginUrl(`${window.location.pathname}${window.location.search}`));
+        return;
+      }
       setError(err.message || 'Failed to load trip');
     } finally {
       if (!silent) setLoading(false);
@@ -273,12 +278,20 @@ export default function TripSingleCanvasLayout() {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-surface-subtle p-6">
         <p className="text-sm text-danger">{error}</p>
-        <Link
-          to="/trips"
-          className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink hover:border-accent"
-        >
-          ← Back to Trips
-        </Link>
+        <div className="flex items-center gap-2">
+          <a
+            href={getLoginUrl(`${window.location.pathname}${window.location.search}`)}
+            className="inline-flex min-h-11 items-center rounded-full bg-accent px-4 text-xs font-medium text-surface hover:opacity-90"
+          >
+            Sign in
+          </a>
+          <Link
+            to="/trips"
+            className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink hover:border-accent"
+          >
+            ← Back to Trips
+          </Link>
+        </div>
       </div>
     );
   }

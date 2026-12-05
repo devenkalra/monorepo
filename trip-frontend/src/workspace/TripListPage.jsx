@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
+import { getLoginUrl } from '../utils/apiUrl';
 import AppsMenu from '../components/AppsMenu';
 import { formatRange } from './tripModel';
 import { createSampleTrip } from '../nudges/tripTips';
@@ -28,6 +29,10 @@ export default function TripListPage() {
       const list = Array.isArray(data) ? data : data?.results || [];
       setTrips(list);
     } catch (err) {
+      if (err?.message === 'Unauthorized') {
+        window.location.replace(getLoginUrl(`${window.location.pathname}${window.location.search}`));
+        return;
+      }
       setError(err.message || 'Failed to load trips');
     } finally {
       setLoading(false);
@@ -51,7 +56,12 @@ export default function TripListPage() {
         }
       })
       .catch((err) => {
-        if (active) setError(err.message || 'Could not accept invite');
+        if (!active) return;
+        if (err?.message === 'Unauthorized') {
+          window.location.replace(getLoginUrl(`${window.location.pathname}${window.location.search}`));
+          return;
+        }
+        setError(err.message || 'Could not accept invite');
       });
     return () => {
       active = false;

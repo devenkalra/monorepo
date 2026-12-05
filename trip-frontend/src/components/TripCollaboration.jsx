@@ -1015,7 +1015,10 @@ export function PublicTripView() {
         {copyError && (
           <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900">
             {copyError}{' '}
-            <a href="/app/trips/" className="font-medium underline">
+            <a
+              href={`/login/?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`}
+              className="font-medium underline"
+            >
               Sign in →
             </a>
           </div>
