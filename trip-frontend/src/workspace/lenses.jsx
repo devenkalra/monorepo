@@ -1465,6 +1465,76 @@ export function MediaDocsView() {
   const [viewMode, setViewMode] = useState('tile');
   const [busyDocId, setBusyDocId] = useState(null);
   const [docError, setDocError] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadPanelOpen, setUploadPanelOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [uploadMode, setUploadMode] = useState('file'); // 'file' | 'url'
+
+  const handleUploadFiles = async (fileList) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!vm.canEdit || files.length === 0 || uploading) return;
+    setUploading(true);
+    setDocError('');
+    try {
+      for (const file of files) {
+        const form = new FormData();
+        form.append('file', file);
+        form.append('add_to_gallery', 'false');
+        const uploaded = await api.json('/api/gallery/upload/', { method: 'POST', body: form });
+        const isImage = (file.type || '').startsWith('image/');
+        const rawTitle = (files.length === 1 && uploadTitle.trim()) || uploaded.filename || file.name || 'Document';
+        const cappedTitle = rawTitle.length > 255 ? `${rawTitle.slice(0, 252)}…` : rawTitle;
+        await api.json('/api/trips/attachments/', {
+          method: 'POST',
+          body: JSON.stringify({
+            trip_id: vm.raw.id,
+            kind: isImage ? 'picture' : 'document',
+            title: cappedTitle,
+            asset_id: uploaded.user_media_id,
+            url: uploaded.url,
+          }),
+        });
+      }
+      setUploadTitle('');
+      setUploadPanelOpen(false);
+      await reloadTrip?.();
+    } catch (err) {
+      setDocError(err.message || 'Could not upload file.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleAddUnlinkedUrl = async (e) => {
+    e.preventDefault();
+    const trimmedUrl = linkUrl.trim();
+    if (!vm.canEdit || !trimmedUrl || uploading) return;
+    setUploading(true);
+    setDocError('');
+    try {
+      const rawTitle = uploadTitle.trim() || trimmedUrl;
+      const cappedTitle = rawTitle.length > 255 ? `${rawTitle.slice(0, 252)}…` : rawTitle;
+      await api.json('/api/trips/attachments/', {
+        method: 'POST',
+        body: JSON.stringify({
+          trip_id: vm.raw.id,
+          kind: 'url',
+          title: cappedTitle,
+          url: trimmedUrl,
+        }),
+      });
+      setUploadTitle('');
+      setLinkUrl('');
+      setUploadPanelOpen(false);
+      await reloadTrip?.();
+    } catch (err) {
+      setDocError(err.message || 'Could not add link.');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const handleUnlinkDoc = async (doc) => {
     if (!vm.canEdit || busyDocId || doc.entityType === 'trip') return;
@@ -1611,6 +1681,19 @@ export function MediaDocsView() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {vm.canEdit && (
+            <button
+              type="button"
+              onClick={() => setUploadPanelOpen((v) => !v)}
+              className={`min-h-9 rounded-full px-3.5 text-xs font-medium transition-colors ${
+                uploadPanelOpen
+                  ? 'border border-accent bg-accent-soft text-accent'
+                  : 'bg-accent text-surface hover:opacity-90'
+              }`}
+            >
+              {uploadPanelOpen ? 'Close upload' : '+ Upload / Add link'}
+            </button>
+          )}
           <MediaViewModeToggle value={viewMode} onChange={setViewMode} />
           <select
             value={kindFilter}
@@ -1625,6 +1708,114 @@ export function MediaDocsView() {
           </select>
         </div>
       </div>
+
+      {vm.canEdit && uploadPanelOpen && (
+        <div className="space-y-3 rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setUploadMode('file')}
+                className={`rounded-md px-2.5 py-1 font-medium ${
+                  uploadMode === 'file'
+                    ? 'bg-accent-soft text-accent'
+                    : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                }`}
+              >
+                Upload files
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadMode('url')}
+                className={`rounded-md px-2.5 py-1 font-medium ${
+                  uploadMode === 'url'
+                    ? 'bg-accent-soft text-accent'
+                    : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                }`}
+              >
+                Add web link
+              </button>
+            </div>
+            <span className="text-[11px] text-ink-muted">
+              Added to Unlinked — link to any stop or stay anytime
+            </span>
+          </div>
+
+          {uploadMode === 'file' ? (
+            <div className="space-y-2.5">
+              <input
+                type="text"
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                placeholder="Optional label (single file; defaults to filename)"
+                disabled={uploading}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+              />
+              <label
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  if (e.dataTransfer.files?.length) handleUploadFiles(e.dataTransfer.files);
+                }}
+                className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-4 py-6 text-center transition-colors ${
+                  dragging
+                    ? 'border-accent bg-accent-soft/40 text-accent'
+                    : 'border-border bg-surface-subtle/50 text-ink-muted hover:border-accent hover:text-ink'
+                }`}
+              >
+                <span className="text-xs font-medium">
+                  {uploading ? 'Uploading…' : 'Drop PDFs, documents, or photos here — or click to choose'}
+                </span>
+                <span className="mt-1 text-[11px] opacity-75">
+                  You can select multiple files at once
+                </span>
+                <input
+                  type="file"
+                  multiple
+                  disabled={uploading}
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) handleUploadFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          ) : (
+            <form onSubmit={handleAddUnlinkedUrl} className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                placeholder="Title (optional)"
+                disabled={uploading}
+                className="min-h-9 min-w-[140px] flex-1 rounded-lg border border-border bg-surface px-3 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+              />
+              <input
+                type="url"
+                required
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                placeholder="https://…"
+                disabled={uploading}
+                className="min-h-9 min-w-[200px] flex-[2] rounded-lg border border-border bg-surface px-3 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={uploading || !linkUrl.trim()}
+                className="min-h-9 rounded-lg bg-accent px-3.5 text-xs font-medium text-surface hover:opacity-90 disabled:opacity-40"
+              >
+                {uploading ? 'Saving…' : 'Add link'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
 
       {docError && (
         <div className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{docError}</div>
