@@ -79,6 +79,12 @@ class TripStopAttachmentSerializer(PreserveOwnerMixin, serializers.ModelSerializ
         allow_null=True,
         required=False,
     )
+    trip_id = serializers.PrimaryKeyRelatedField(
+        queryset=Trip.objects.none(),
+        source='trip',
+        allow_null=True,
+        required=False,
+    )
     asset_id = serializers.PrimaryKeyRelatedField(
         queryset=UserMedia.objects.none(),
         source='asset',
@@ -91,22 +97,24 @@ class TripStopAttachmentSerializer(PreserveOwnerMixin, serializers.ModelSerializ
     class Meta:
         model = TripStopAttachment
         fields = [
-            'id', 'user', 'stop', 'stop_id', 'lodging', 'lodging_id', 'kind', 'title',
+            'id', 'user', 'trip', 'trip_id', 'stop', 'stop_id', 'lodging', 'lodging_id', 'kind', 'title',
             'url', 'osm_url', 'address', 'lat', 'lng',
             'asset', 'asset_id', 'file_url', 'thumbnail_url',
             'sort_order', 'created_at', 'modified_on',
         ]
-        read_only_fields = ['stop', 'lodging', 'asset']
+        read_only_fields = ['trip', 'stop', 'lodging', 'asset']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         user = _request_user(self)
         if user:
             trips = accessible_trips(user, write=True)
+            _set_pk_queryset(self.fields['trip_id'], trips)
             _set_pk_queryset(self.fields['stop_id'], TripStop.objects.filter(trip__in=trips))
             _set_pk_queryset(self.fields['lodging_id'], TripLodging.objects.filter(trip__in=trips))
             _set_pk_queryset(self.fields['asset_id'], UserMedia.objects.filter(owner=user))
         else:
+            _set_pk_queryset(self.fields['trip_id'], Trip.objects.none())
             _set_pk_queryset(self.fields['stop_id'], TripStop.objects.none())
             _set_pk_queryset(self.fields['lodging_id'], TripLodging.objects.none())
             _set_pk_queryset(self.fields['asset_id'], UserMedia.objects.none())
@@ -138,8 +146,15 @@ class TripStopAttachmentSerializer(PreserveOwnerMixin, serializers.ModelSerializ
             raise serializers.ValidationError('URL is required.')
         stop = attrs.get('stop', getattr(self.instance, 'stop', None))
         lodging = attrs.get('lodging', getattr(self.instance, 'lodging', None))
-        if bool(stop) == bool(lodging):
+        trip = attrs.get('trip', getattr(self.instance, 'trip', None))
+        if stop and lodging:
             raise serializers.ValidationError('Attach to a stop or a lodging, not both.')
+        if not stop and not lodging and not trip:
+            raise serializers.ValidationError('Attach to a stop, a lodging, or a trip.')
+        if stop:
+            attrs['trip'] = stop.trip
+        elif lodging:
+            attrs['trip'] = lodging.trip
         return attrs
 
     def create(self, validated_data):
@@ -244,7 +259,7 @@ class TripStopSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
             valid = {choice[0] for choice in TripStop.TRAVEL_MODE_CHOICES}
             if mode not in valid:
                 raise serializers.ValidationError(
-                    {'travel_mode': 'Choose Flight, Drive, Walk, or Boat.'}
+                    {'travel_mode': 'Choose Flight, Train, Drive, Walk, or Boat.'}
                 )
         if kind == TripStop.KIND_EVENT:
             attrs['duration_minutes'] = None
@@ -866,6 +881,7 @@ class TripSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
     legs = TripLegSerializer(many=True, read_only=True)
     ideas = serializers.SerializerMethodField()
     lodgings = TripLodgingSerializer(many=True, read_only=True)
+    attachments = serializers.SerializerMethodField()
     todos = TripTodoSerializer(many=True, read_only=True)
     comments = TripCommentSerializer(many=True, read_only=True)
     shares = serializers.SerializerMethodField()
@@ -887,7 +903,7 @@ class TripSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
             'gallery', 'gallery_id',
             'my_role', 'owner_label', 'share_count', 'open_comment_count',
             'public_enabled', 'share_token', 'public_path', 'notify_on_comments', 'shares',
-            'days', 'legs', 'ideas', 'lodgings', 'todos', 'comments', 'day_count', 'generate_days',
+            'days', 'legs', 'ideas', 'lodgings', 'attachments', 'todos', 'comments', 'day_count', 'generate_days',
             'created_at', 'modified_on',
         ]
         read_only_fields = ['packing_list', 'gallery']
@@ -895,6 +911,10 @@ class TripSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
     def get_my_role(self, obj):
         user = _request_user(self)
         return trip_role(obj, user) or ROLE_OWNER
+
+    def get_attachments(self, obj):
+        qs = obj.attachments.filter(stop__isnull=True, lodging__isnull=True).select_related('asset')
+        return TripStopAttachmentSerializer(qs, many=True, context=self.context).data
 
     def get_owner_label(self, obj):
         return user_display_label(obj.user)

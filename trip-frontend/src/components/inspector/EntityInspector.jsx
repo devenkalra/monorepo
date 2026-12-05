@@ -86,6 +86,16 @@ function resolveTarget(vm, inspect) {
       commentKey: null,
     };
   }
+  if (inspect.type === 'add-stay') {
+    const day = inspect.id ? vm.dayById.get(inspect.id) : null;
+    return {
+      kind: 'add-stay',
+      entity: day,
+      title: day ? `Add Stay · ${formatDayHeading(day.date)}` : 'Add Stay / Hotel',
+      badge: 'Stay',
+      commentKey: null,
+    };
+  }
   return null;
 }
 
@@ -198,7 +208,7 @@ export default function EntityInspector({
         aria-modal="true"
         aria-label={target ? `Inspect ${target.title}` : 'Inspector'}
         className={`fixed inset-x-0 bottom-0 top-10 z-50 flex w-full max-w-[100vw] max-h-[calc(100dvh-2.5rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-surface shadow-2xl sm:inset-y-4 sm:right-4 sm:left-auto sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl ${
-          target?.kind === 'add' || target?.kind === 'add-idea'
+          target?.kind === 'add' || target?.kind === 'add-idea' || target?.kind === 'add-stay'
             ? 'sm:w-[min(500px,calc(100vw-2rem))]'
             : 'sm:w-[min(440px,calc(100vw-2rem))]'
         }`}
@@ -245,7 +255,7 @@ export default function EntityInspector({
             </div>
 
             {/* 3 Segmented Tabs: Details | Comments | Media & Docs */}
-            {target.kind !== 'add' && target.kind !== 'add-idea' && (
+            {target.kind !== 'add' && target.kind !== 'add-idea' && target.kind !== 'add-stay' && (
               <div className="shrink-0 border-b border-border bg-surface px-4 py-2" role="tablist">
                 <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface-subtle p-1">
                   {[

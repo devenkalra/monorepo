@@ -209,9 +209,9 @@ export function stopPrimaryDetail(stop) {
 export function parseInspectParam(param) {
   if (!param) return null;
   const [rawType, rawId] = String(param).split(':');
-  if (rawType === 'add-idea') {
+  if (rawType === 'add-idea' || rawType === 'add-stay') {
     const id = Number(rawId);
-    return { type: 'add-idea', id: Number.isFinite(id) && id > 0 ? id : 0 };
+    return { type: rawType, id: Number.isFinite(id) && id > 0 ? id : 0 };
   }
   const id = Number(rawId);
   if (!rawType || Number.isNaN(id)) return null;
@@ -379,6 +379,19 @@ export function buildTripViewModel(rawTrip) {
         dayTitle: '',
       });
     }
+  }
+  for (const att of rawTrip.attachments || []) {
+    documents.push({
+      ...att,
+      entityType: 'trip',
+      entityId: rawTrip.id,
+      entityTitle: 'Unlinked',
+      legId: null,
+      legTitle: null,
+      dayId: null,
+      dayDate: '',
+      dayTitle: '',
+    });
   }
 
   const lodgingsByDayId = new Map();

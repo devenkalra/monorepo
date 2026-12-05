@@ -286,6 +286,14 @@ class TripViewSet(TripAccessMixin, viewsets.ModelViewSet):
         data['created'] = created
         return Response(data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
+    @action(detail=True, methods=['post'], url_path='copy')
+    def copy(self, request, pk=None):
+        """Duplicate a trip (available to owners, editors, and read-only viewers); the copy belongs to request.user."""
+        trip = self.get_object()
+        copied = _copy_trip_for_user(trip, request.user, title=request.data.get('title'))
+        data = TripSerializer(copied, context={'request': request}).data
+        return Response(data, status=status.HTTP_201_CREATED)
+
     @action(detail=True, methods=['get'])
     def export(self, request, pk=None):
         trip = self.get_object()
@@ -443,6 +451,98 @@ class TripViewSet(TripAccessMixin, viewsets.ModelViewSet):
             _reassign_day_dates([(d, d.date + timedelta(days=delta)) for d in days])
             _renumber_days(trip)
             trip.sync_dates_from_days()
+        return self._trip_response(request, trip)
+
+    @action(detail=True, methods=['post'], url_path='update-dates')
+    def update_dates(self, request, pk=None):
+        """Update trip start_date/end_date with automatic shifting, extending, and out-of-range handling."""
+        trip = self.get_object()
+        self._require_edit(trip)
+
+        raw_start = request.data.get('start_date')
+        raw_end = request.data.get('end_date')
+        action_mode = str(request.data.get('out_of_range_action') or 'move_to_ideas').strip()
+        if action_mode not in ('move_to_ideas', 'delete'):
+            return Response(
+                {'out_of_range_action': 'Must be "move_to_ideas" or "delete".'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        new_start = parse_date(str(raw_start)) if raw_start else None
+        new_end = parse_date(str(raw_end)) if raw_end else None
+        if raw_start and not new_start:
+            return Response({'start_date': 'Invalid date.'}, status=status.HTTP_400_BAD_REQUEST)
+        if raw_end and not new_end:
+            return Response({'end_date': 'Invalid date.'}, status=status.HTTP_400_BAD_REQUEST)
+        if new_start and new_end and new_end < new_start:
+            return Response(
+                {'end_date': 'End date must be on or after start date.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if new_start and new_end and (new_end - new_start).days >= 90:
+            return Response(
+                {'end_date': 'Date range cannot exceed 90 days.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            days = list(trip.days.order_by('date', 'id'))
+            base_start = trip.start_date or (days[0].date if days and days[0].date else None)
+
+            # 1. If start_date changed and there are existing days, shift all days by delta
+            if new_start and base_start and days and new_start != base_start:
+                delta = (new_start - base_start).days
+                if abs(delta) > 3650:
+                    return Response(
+                        {'start_date': 'Shift cannot exceed 10 years.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                _reassign_day_dates([(d, d.date + timedelta(days=delta)) for d in days])
+                days = list(trip.days.order_by('date', 'id'))
+
+            # 2. Handle days that now fall outside [new_start, new_end]
+            out_of_range = [
+                d for d in days
+                if d.date and ((new_end and d.date > new_end) or (new_start and d.date < new_start))
+            ]
+            if out_of_range:
+                out_id_set = {d.id for d in out_of_range}
+                kept_lodging_ids = {
+                    d.lodging_id for d in days if d.id not in out_id_set and d.lodging_id
+                }
+                removed_only_lodging_ids = {
+                    d.lodging_id for d in out_of_range
+                    if d.lodging_id and d.lodging_id not in kept_lodging_ids
+                }
+
+                if action_mode == 'move_to_ideas':
+                    for d in out_of_range:
+                        TripStop.objects.filter(day=d).update(day=None, leg=d.leg)
+                    TripDay.objects.filter(trip=trip, id__in=out_id_set).delete()
+                else:
+                    TripDay.objects.filter(trip=trip, id__in=out_id_set).delete()
+                    if removed_only_lodging_ids:
+                        TripLodging.objects.filter(
+                            trip=trip, id__in=removed_only_lodging_ids
+                        ).delete()
+
+            # 3. Create missing days across [new_start, new_end]
+            if new_start and new_end:
+                existing_dates = set(trip.days.values_list('date', flat=True))
+                cur = new_start
+                to_create = []
+                while cur <= new_end:
+                    if cur not in existing_dates:
+                        to_create.append(TripDay(user=trip.user, trip=trip, date=cur))
+                    cur += timedelta(days=1)
+                if to_create:
+                    TripDay.objects.bulk_create(to_create)
+
+            _renumber_days(trip)
+            trip.start_date = new_start
+            trip.end_date = new_end
+            trip.save(update_fields=['start_date', 'end_date', 'modified_on'])
+
         return self._trip_response(request, trip)
 
     @action(detail=True, methods=['post'], url_path='insert-day')
@@ -946,7 +1046,7 @@ class TripMediaViewSet(TripAccessMixin, viewsets.ModelViewSet):
 
 
 class TripStopAttachmentViewSet(TripAccessMixin, viewsets.ModelViewSet):
-    queryset = TripStopAttachment.objects.select_related('stop', 'lodging', 'asset')
+    queryset = TripStopAttachment.objects.select_related('trip', 'stop', 'lodging', 'asset')
     serializer_class = TripStopAttachmentSerializer
     pagination_class = None
 
@@ -955,8 +1055,8 @@ class TripStopAttachmentViewSet(TripAccessMixin, viewsets.ModelViewSet):
         if not user or not user.is_authenticated:
             return TripStopAttachment.objects.none()
         trips = self._accessible_trips(write=False)
-        qs = TripStopAttachment.objects.select_related('stop', 'lodging', 'asset').filter(
-            Q(stop__trip__in=trips) | Q(lodging__trip__in=trips)
+        qs = TripStopAttachment.objects.select_related('trip', 'stop', 'lodging', 'asset').filter(
+            Q(stop__trip__in=trips) | Q(lodging__trip__in=trips) | Q(trip__in=trips)
         ).distinct()
         stop_id = self.request.query_params.get('stop')
         lodging_id = self.request.query_params.get('lodging')
@@ -966,18 +1066,60 @@ class TripStopAttachmentViewSet(TripAccessMixin, viewsets.ModelViewSet):
             qs = qs.filter(lodging_id=lodging_id)
         return qs
 
+    @action(detail=True, methods=['post'], url_path='unlink')
+    def unlink(self, request, pk=None):
+        """Detach attachment from its stop/stay while keeping it on the trip's Media & Docs tab."""
+        instance = self.get_object()
+        trip = instance.trip or (instance.stop.trip if instance.stop_id else (instance.lodging.trip if instance.lodging_id else None))
+        if trip is None:
+            return Response({'detail': 'Attachment is not associated with a trip.'}, status=status.HTTP_400_BAD_REQUEST)
+        self._require_edit(trip)
+        instance.trip = trip
+        instance.stop = None
+        instance.lodging = None
+        instance.save(update_fields=['trip', 'stop', 'lodging', 'modified_on'])
+        return Response(self.get_serializer(instance).data)
+
+    def perform_destroy(self, instance):
+        trip = instance.trip or (instance.stop.trip if instance.stop_id else (instance.lodging.trip if instance.lodging_id else None))
+        if trip is not None:
+            self._require_edit(trip)
+        delete_all = str(self.request.query_params.get('delete_all') or '').lower() in ('1', 'true', 'yes')
+        if not delete_all:
+            instance.delete()
+            return
+
+        asset = instance.asset
+        url = (instance.url or '').strip()
+        if trip is not None:
+            trip_qs = TripStopAttachment.objects.filter(
+                Q(stop__trip=trip) | Q(lodging__trip=trip) | Q(trip=trip)
+            )
+            if asset is not None:
+                trip_qs.filter(asset=asset).delete()
+            elif url:
+                trip_qs.filter(url=url).delete()
+            else:
+                instance.delete()
+        else:
+            instance.delete()
+
+        if asset is not None and asset.user_id == self.request.user.id:
+            if not TripStopAttachment.objects.filter(asset=asset).exists():
+                asset.delete()
+
     @action(detail=False, methods=['get'])
     def documents(self, request):
         """Each uploaded document once (newest first), optionally scoped to a single trip."""
         qs = (
             self.get_queryset()
             .filter(kind=TripStopAttachment.KIND_DOCUMENT)
-            .select_related('stop__trip', 'lodging__trip', 'asset')
+            .select_related('trip', 'stop__trip', 'lodging__trip', 'asset')
             .order_by('-created_at')
         )
         trip_id = request.query_params.get('trip') or request.query_params.get('trip_id')
         if trip_id:
-            qs = qs.filter(Q(stop__trip_id=trip_id) | Q(lodging__trip_id=trip_id))
+            qs = qs.filter(Q(stop__trip_id=trip_id) | Q(lodging__trip_id=trip_id) | Q(trip_id=trip_id))
         seen = set()
         out = []
         for item in qs:
@@ -985,7 +1127,7 @@ class TripStopAttachmentViewSet(TripAccessMixin, viewsets.ModelViewSet):
             if not (item.asset_id or item.url) or key in seen:
                 continue
             seen.add(key)
-            trip = item.stop.trip if item.stop_id else item.lodging.trip
+            trip = item.trip or (item.stop.trip if item.stop_id else item.lodging.trip)
             out.append({
                 'id': item.id,
                 'title': item.title,
@@ -1181,6 +1323,17 @@ class TripCommentViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(root).data)
 
 
+def _copy_trip_for_user(trip, user, title=None):
+    """Deep-copy `trip` into a brand-new private trip owned by `user`."""
+    trip_data = transfer.export_trip(trip, include_sharing=False)
+    clean_title = (title or '').strip() if isinstance(title, str) else ''
+    trip_data['title'] = clean_title or f'{trip.title} (Copy)'
+    trip_data['public_enabled'] = False
+    trip_data['share_token'] = ''
+    trips, _ = transfer.import_payload(user, {'trips': [trip_data], 'files': {}})
+    return trips[0]
+
+
 class PublicTripView(APIView):
     """Unauthenticated read-only trip endpoint addressed by an obfuscated share token."""
 
@@ -1194,6 +1347,21 @@ class PublicTripView(APIView):
             public_enabled=True,
         )
         return Response(PublicTripSerializer(trip).data)
+
+
+class PublicTripCopyView(APIView):
+    """Allow any authenticated viewer of a public share link to copy the trip into their own account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, token):
+        trip = get_object_or_404(
+            Trip.objects.select_related('user').prefetch_related(*_trip_detail_prefetches()),
+            share_token=token,
+            public_enabled=True,
+        )
+        copied = _copy_trip_for_user(trip, request.user, title=request.data.get('title'))
+        return Response(TripSerializer(copied, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
 
 class PlacesSearchView(APIView):

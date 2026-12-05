@@ -132,12 +132,34 @@ export default function FilesTab({ vm, target, attachments, onReload, onSelectEn
     }
   };
 
-  const handleDeleteAttachment = async (attId) => {
-    if (!vm.canEdit || !window.confirm('Remove this attachment?')) return;
+  const handleUnlinkAttachment = async (attId) => {
+    if (!vm.canEdit) return;
     setBusy(true);
     setError('');
     try {
-      await api.json(`/api/trips/attachments/${attId}/`, { method: 'DELETE' });
+      await api.json(`/api/trips/attachments/${attId}/unlink/`, { method: 'POST' });
+      await onReload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (att) => {
+    if (!vm.canEdit) return;
+    const label = att.title || att.address || att.url || 'this attachment';
+    if (
+      !window.confirm(
+        `Delete "${label}" from all items in this trip and remove the uploaded file? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await api.json(`/api/trips/attachments/${att.id}/?delete_all=1`, { method: 'DELETE' });
       await onReload();
     } catch (err) {
       setError(err.message);
@@ -335,13 +357,24 @@ export default function FilesTab({ vm, target, attachments, onReload, onSelectEn
             }
             renderAction={(att) =>
               supportsDirectAttach && vm.canEdit ? (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteAttachment(att.id)}
-                  className="text-xs text-ink-muted hover:text-danger"
-                >
-                  Remove
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleUnlinkAttachment(att.id)}
+                    title="Unlink from this item"
+                    className="text-xs text-ink-muted hover:text-accent"
+                  >
+                    Unlink
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAttachment(att)}
+                    title="Delete from trip & remove file"
+                    className="text-xs text-ink-muted hover:text-danger"
+                  >
+                    Delete
+                  </button>
+                </div>
               ) : !supportsDirectAttach && att.entityType && att.entityId && onSelectEntity ? (
                 <button
                   type="button"
@@ -366,16 +399,30 @@ export default function FilesTab({ vm, target, attachments, onReload, onSelectEn
                   subtitle={subtitle}
                   action={
                     supportsDirectAttach && vm.canEdit ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteAttachment(att.id);
-                        }}
-                        className="text-[11px] font-medium text-ink-muted hover:text-danger"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleUnlinkAttachment(att.id);
+                          }}
+                          title="Unlink from this item"
+                          className="text-[11px] font-medium text-ink-muted hover:text-accent"
+                        >
+                          Unlink
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteAttachment(att);
+                          }}
+                          title="Delete from trip & remove file"
+                          className="text-[11px] font-medium text-ink-muted hover:text-danger"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     ) : !supportsDirectAttach && att.entityType && att.entityId && onSelectEntity ? (
                       <button
                         type="button"
@@ -406,13 +453,24 @@ export default function FilesTab({ vm, target, attachments, onReload, onSelectEn
                   subtitle={subtitle}
                   rightSlot={
                     supportsDirectAttach && vm.canEdit ? (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAttachment(att.id)}
-                        className="shrink-0 text-xs text-ink-muted hover:text-danger"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleUnlinkAttachment(att.id)}
+                          title="Unlink from this item"
+                          className="text-xs text-ink-muted hover:text-accent"
+                        >
+                          Unlink
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAttachment(att)}
+                          title="Delete from trip & remove file"
+                          className="text-xs text-ink-muted hover:text-danger"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     ) : !supportsDirectAttach && att.entityType && att.entityId && onSelectEntity ? (
                       <button
                         type="button"

@@ -18,6 +18,7 @@ export default function TripListPage() {
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+  const [copyingId, setCopyingId] = useState(null);
 
   const loadTrips = useCallback(async () => {
     setLoading(true);
@@ -113,6 +114,27 @@ export default function TripListPage() {
       setError(err.message);
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleCopyTrip = async (e, trip) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (copyingId) return;
+    setCopyingId(trip.id);
+    setError('');
+    try {
+      const copied = await api.json(`/api/trips/trips/${trip.id}/copy/`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (copied?.id) {
+        navigate(`/trips/${copied.id}/itinerary`);
+      }
+    } catch (err) {
+      setError(err.message || 'Could not copy trip.');
+    } finally {
+      setCopyingId(null);
     }
   };
 
@@ -293,7 +315,17 @@ export default function TripListPage() {
                     {formatRange(trip.start_date, trip.end_date)}
                   </div>
                 </div>
-                <span className="shrink-0 text-xs text-ink-muted">Open →</span>
+                <div className="flex shrink-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={(e) => handleCopyTrip(e, trip)}
+                    disabled={copyingId === trip.id}
+                    className="rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium text-ink-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                  >
+                    {copyingId === trip.id ? 'Copying…' : 'Copy'}
+                  </button>
+                  <span className="text-xs text-ink-muted">Open →</span>
+                </div>
               </Link>
             ))}
           </div>

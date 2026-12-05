@@ -914,6 +914,31 @@ export function PublicTripView() {
   const [tab, setTab] = useState('schedule');
   const [scheduleView, setScheduleView] = useState('itinerary');
   const [previewStop, setPreviewStop] = useState(null);
+  const [copying, setCopying] = useState(false);
+  const [copyError, setCopyError] = useState('');
+
+  const handleCopyPublicTrip = async () => {
+    if (copying || !token) return;
+    setCopying(true);
+    setCopyError('');
+    try {
+      const copied = await api.json(`/api/trips/public/${encodeURIComponent(token)}/copy/`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (copied?.id) {
+        window.location.href = `/app/trips/${copied.id}/itinerary`;
+      }
+    } catch (err) {
+      if (err?.status === 401 || /401|auth|credentials|login/i.test(err?.message || '')) {
+        setCopyError('Sign in to your account to copy this trip to My Trips.');
+      } else {
+        setCopyError(err?.message || 'Could not copy trip.');
+      }
+    } finally {
+      setCopying(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -973,10 +998,28 @@ export function PublicTripView() {
           <span className="text-sm font-semibold text-stone-800">Trips</span>
           <span className="trip-role-badge is-public">Shared read-only</span>
           {trip.owner_label && <span className="text-xs text-stone-500">by {trip.owner_label}</span>}
-          <a href="/app/trips/" className="ml-auto text-xs font-medium text-[#2c5e74] hover:underline">
-            My Trips →
-          </a>
+          <div className="ml-auto flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleCopyPublicTrip}
+              disabled={copying}
+              className="rounded-full bg-[#2c5e74] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {copying ? 'Copying…' : 'Copy to My Trips'}
+            </button>
+            <a href="/app/trips/" className="text-xs font-medium text-[#2c5e74] hover:underline">
+              My Trips →
+            </a>
+          </div>
         </div>
+        {copyError && (
+          <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900">
+            {copyError}{' '}
+            <a href="/app/trips/" className="font-medium underline">
+              Sign in →
+            </a>
+          </div>
+        )}
       </header>
 
       <main className="trip-app mx-auto max-w-5xl px-4 py-6">

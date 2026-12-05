@@ -6,6 +6,7 @@ from .views import (
     PlacesPhotoView,
     PlacesReviewsView,
     PlacesSearchView,
+    PublicTripCopyView,
     PublicTripView,
     TripCommentViewSet,
     TripDayViewSet,
@@ -36,6 +37,7 @@ router.register(r'shares', TripShareViewSet, basename='trip-share')
 router.register(r'comments', TripCommentViewSet, basename='trip-comment')
 
 urlpatterns = [
+    path('public/<str:token>/copy/', PublicTripCopyView.as_view(), name='trip-public-copy'),
     path('public/<str:token>/', PublicTripView.as_view(), name='trip-public'),
     path('places/search/', PlacesSearchView.as_view(), name='trip-places-search'),
     path('places/photo/', PlacesPhotoView.as_view(), name='trip-places-photo'),

@@ -239,11 +239,13 @@ class TripStop(models.Model):
         (KIND_FOOD, 'Food'),
     )
     TRAVEL_FLIGHT = 'flight'
+    TRAVEL_TRAIN = 'train'
     TRAVEL_DRIVE = 'drive'
     TRAVEL_WALK = 'walk'
     TRAVEL_BOAT = 'boat'
     TRAVEL_MODE_CHOICES = (
         (TRAVEL_FLIGHT, 'Flight'),
+        (TRAVEL_TRAIN, 'Train'),
         (TRAVEL_DRIVE, 'Drive'),
         (TRAVEL_WALK, 'Walk'),
         (TRAVEL_BOAT, 'Boat'),
@@ -482,6 +484,13 @@ class TripStopAttachment(models.Model):
         on_delete=models.CASCADE,
         related_name='attachments',
     )
+    trip = models.ForeignKey(
+        'Trip',
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='attachments',
+    )
     kind = models.CharField(max_length=20, choices=KIND_CHOICES)
     title = models.CharField(max_length=255, blank=True, default='')
     url = models.CharField(max_length=2000, blank=True, default='')
@@ -509,6 +518,7 @@ class TripStopAttachment(models.Model):
                 condition=(
                     models.Q(stop__isnull=False, lodging__isnull=True)
                     | models.Q(stop__isnull=True, lodging__isnull=False)
+                    | models.Q(stop__isnull=True, lodging__isnull=True, trip__isnull=False)
                 ),
                 name='tripattach_stop_or_lodging',
             ),

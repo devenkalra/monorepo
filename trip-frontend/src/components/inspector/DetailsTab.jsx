@@ -32,6 +32,7 @@ export default function DetailsTab({
   if (target.kind === 'trip') {
     return (
       <TripDetailsForm
+        vm={vm}
         trip={target.entity}
         canEdit={canEdit}
         onReload={onReload}
@@ -112,6 +113,22 @@ export default function DetailsTab({
       />
     );
   }
+  if (target.kind === 'add-stay') {
+    return (
+      <LodgingDetailsForm
+        vm={vm}
+        lodging={{
+          id: null,
+          assigned_day_ids: target.entity?.id ? [target.entity.id] : [],
+          currency: vm.raw?.currency || 'USD',
+        }}
+        canEdit={canEdit}
+        onReload={onReload}
+        onClose={onClose}
+        isNew
+      />
+    );
+  }
   return null;
 }
 
@@ -129,12 +146,22 @@ function ReadOnlyField({ label, value }) {
  * Trip Details
  * ============================================================================ */
 
-function TripDetailsForm({ trip, canEdit, onReload, onClose, onCascadeMessage, onDeletedTrip }) {
+function diffDaysIso(aIso, bIso) {
+  if (!aIso || !bIso) return 0;
+  const [ay, am, ad] = aIso.split('-').map(Number);
+  const [by, bm, bd] = bIso.split('-').map(Number);
+  const aMs = Date.UTC(ay, am - 1, ad);
+  const bMs = Date.UTC(by, bm - 1, bd);
+  return Math.round((bMs - aMs) / 86400000);
+}
+
+function TripDetailsForm({ vm, trip, canEdit, onReload, onClose, onCascadeMessage, onDeletedTrip }) {
   const [title, setTitle] = useState(trip.title || '');
   const [startDate, setStartDate] = useState(trip.start_date || '');
   const [endDate, setEndDate] = useState(trip.end_date || '');
   const [defaultTz, setDefaultTz] = useState(trip.timezone || trip.default_timezone || '');
   const [notes, setNotes] = useState(trip.notes || '');
+  const [outOfRangeAction, setOutOfRangeAction] = useState('move_to_ideas');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
@@ -145,9 +172,79 @@ function TripDetailsForm({ trip, canEdit, onReload, onClose, onCascadeMessage, o
     setEndDate(trip.end_date || '');
     setDefaultTz(trip.timezone || trip.default_timezone || '');
     setNotes(trip.notes || '');
+    setOutOfRangeAction('move_to_ideas');
     setError('');
     setSavedNotice(false);
   }, [trip.id, trip.title, trip.start_date, trip.end_date, trip.timezone, trip.default_timezone, trip.notes]);
+
+  const handleStartDateChange = (nextStart) => {
+    // When changing start date, shift end date by the same delta to preserve trip length
+    if (nextStart && startDate && endDate) {
+      const delta = diffDaysIso(startDate, nextStart);
+      if (delta !== 0) {
+        setEndDate(addDaysIsoStr(endDate, delta));
+      }
+    }
+    setStartDate(nextStart);
+  };
+
+  const dateChangePreview = useMemo(() => {
+    const origStart = trip.start_date || vm?.days?.[0]?.date || '';
+    const origEnd = trip.end_date || '';
+    const datesChanged = startDate !== (trip.start_date || '') || endDate !== origEnd;
+    if (!datesChanged) return null;
+
+    const existingDays = vm?.days || [];
+    const shiftDays = startDate && origStart && existingDays.length > 0
+      ? diffDaysIso(origStart, startDate)
+      : 0;
+
+    const shiftedDates = existingDays.map((d) => ({
+      day: d,
+      newDate: d.date ? addDaysIsoStr(d.date, shiftDays) : '',
+    }));
+
+    const outOfRange = shiftedDates.filter(
+      ({ newDate }) =>
+        newDate &&
+        ((endDate && newDate > endDate) || (startDate && newDate < startDate)),
+    );
+    const outDayIdSet = new Set(outOfRange.map(({ day }) => day.id));
+    const affectedStops = outOfRange.reduce((acc, { day }) => acc + (day.stops?.length || 0), 0);
+
+    const affectedStayIds = new Set();
+    for (const stay of vm?.lodgings || []) {
+      const nights = stay.assigned_day_ids || [];
+      if (nights.some((dId) => outDayIdSet.has(dId))) {
+        affectedStayIds.add(stay.id);
+      }
+    }
+
+    let newDaysToAdd = 0;
+    if (startDate && endDate && endDate >= startDate) {
+      const keptDateSet = new Set(
+        shiftedDates
+          .filter(({ day }) => !outDayIdSet.has(day.id))
+          .map(({ newDate }) => newDate),
+      );
+      const totalSpan = diffDaysIso(startDate, endDate) + 1;
+      if (totalSpan > 0 && totalSpan <= 90) {
+        let cur = startDate;
+        for (let i = 0; i < totalSpan; i += 1) {
+          if (!keptDateSet.has(cur)) newDaysToAdd += 1;
+          cur = addDaysIsoStr(cur, 1);
+        }
+      }
+    }
+
+    return {
+      shiftDays,
+      outOfRangeCount: outOfRange.length,
+      affectedStops,
+      affectedStays: affectedStayIds.size,
+      newDaysToAdd,
+    };
+  }, [startDate, endDate, trip.start_date, trip.end_date, vm?.days, vm?.lodgings]);
 
   if (!canEdit) {
     return (
@@ -162,26 +259,67 @@ function TripDetailsForm({ trip, canEdit, onReload, onClose, onCascadeMessage, o
 
   const handleSave = async (e) => {
     e.preventDefault();
+    const datesChanged = startDate !== (trip.start_date || '') || endDate !== (trip.end_date || '');
+    if (datesChanged && startDate && endDate && endDate < startDate) {
+      setError('End date must be on or after start date.');
+      return;
+    }
+    if (
+      datesChanged &&
+      dateChangePreview?.outOfRangeCount > 0 &&
+      outOfRangeAction === 'delete'
+    ) {
+      const ok = window.confirm(
+        `Delete ${dateChangePreview.outOfRangeCount} out-of-range day(s)${
+          dateChangePreview.affectedStops > 0
+            ? ` and ${dateChangePreview.affectedStops} scheduled item(s)`
+            : ''
+        }? This cannot be undone.`,
+      );
+      if (!ok) return;
+    }
+
     setSaving(true);
     setError('');
     setSavedNotice(false);
-    const datesChanged = startDate !== (trip.start_date || '') || endDate !== (trip.end_date || '');
     try {
+      if (datesChanged) {
+        await api.json(`/api/trips/trips/${trip.id}/update-dates/`, {
+          method: 'POST',
+          body: JSON.stringify({
+            start_date: startDate || null,
+            end_date: endDate || null,
+            out_of_range_action: outOfRangeAction,
+          }),
+        });
+      }
       await api.json(`/api/trips/trips/${trip.id}/`, {
         method: 'PATCH',
         body: JSON.stringify({
           title: title.trim() || trip.title,
-          start_date: startDate || null,
-          end_date: endDate || null,
           timezone: defaultTz,
           notes,
         }),
       });
       await onReload();
       if (datesChanged) {
-        onCascadeMessage?.(
-          `Trip dates updated to ${startDate || 'TBD'} – ${endDate || 'TBD'}. Scheduled days were synced.`,
-        );
+        const parts = [`Trip dates updated to ${startDate || 'TBD'} – ${endDate || 'TBD'}.`];
+        if (dateChangePreview?.shiftDays) {
+          parts.push(
+            `Shifted days by ${dateChangePreview.shiftDays > 0 ? '+' : ''}${dateChangePreview.shiftDays}d.`,
+          );
+        }
+        if (dateChangePreview?.newDaysToAdd > 0) {
+          parts.push(`Added ${dateChangePreview.newDaysToAdd} day(s).`);
+        }
+        if (dateChangePreview?.outOfRangeCount > 0) {
+          parts.push(
+            outOfRangeAction === 'move_to_ideas'
+              ? `Removed ${dateChangePreview.outOfRangeCount} day(s) and moved items to Ideas.`
+              : `Deleted ${dateChangePreview.outOfRangeCount} out-of-range day(s).`,
+          );
+        }
+        onCascadeMessage?.(parts.join(' '));
       }
       onClose?.();
     } catch (err) {
@@ -216,13 +354,94 @@ function TripDetailsForm({ trip, canEdit, onReload, onClose, onCascadeMessage, o
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className={LABEL_CLS}>Start Date</label>
-            <input type="date" className={INPUT_CLS} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            <input
+              type="date"
+              className={INPUT_CLS}
+              value={startDate}
+              onChange={(e) => handleStartDateChange(e.target.value)}
+            />
           </div>
           <div>
             <label className={LABEL_CLS}>End Date</label>
-            <input type="date" className={INPUT_CLS} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            <input
+              type="date"
+              className={INPUT_CLS}
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
           </div>
         </div>
+
+        {dateChangePreview && (
+          <div className="space-y-2 rounded-lg border border-border bg-surface p-2.5 text-xs">
+            {dateChangePreview.shiftDays !== 0 && (
+              <div className="text-ink">
+                All existing days will shift by{' '}
+                <strong>
+                  {dateChangePreview.shiftDays > 0 ? '+' : ''}
+                  {dateChangePreview.shiftDays} day{Math.abs(dateChangePreview.shiftDays) === 1 ? '' : 's'}
+                </strong>
+                .
+              </div>
+            )}
+            {dateChangePreview.newDaysToAdd > 0 && (
+              <div className="text-accent">
+                +{dateChangePreview.newDaysToAdd} new day{dateChangePreview.newDaysToAdd === 1 ? '' : 's'} will be added.
+              </div>
+            )}
+            {dateChangePreview.outOfRangeCount > 0 && (
+              <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-2.5 text-amber-950">
+                <div className="font-semibold">
+                  ⚠ {dateChangePreview.outOfRangeCount} day
+                  {dateChangePreview.outOfRangeCount === 1 ? '' : 's'} outside the new date range
+                  {(dateChangePreview.affectedStops > 0 || dateChangePreview.affectedStays > 0) && (
+                    <span className="font-normal">
+                      {' '}
+                      ({[
+                        dateChangePreview.affectedStops > 0
+                          ? `${dateChangePreview.affectedStops} item${dateChangePreview.affectedStops === 1 ? '' : 's'}`
+                          : '',
+                        dateChangePreview.affectedStays > 0
+                          ? `${dateChangePreview.affectedStays} stay${dateChangePreview.affectedStays === 1 ? '' : 's'}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(', ')})
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input
+                      type="radio"
+                      name="out-of-range-action"
+                      value="move_to_ideas"
+                      checked={outOfRangeAction === 'move_to_ideas'}
+                      onChange={() => setOutOfRangeAction('move_to_ideas')}
+                      className="mt-0.5 accent-accent"
+                    />
+                    <span>
+                      <strong>Move items &amp; stays to Ideas</strong> (recommended — nothing is lost)
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input
+                      type="radio"
+                      name="out-of-range-action"
+                      value="delete"
+                      checked={outOfRangeAction === 'delete'}
+                      onChange={() => setOutOfRangeAction('delete')}
+                      className="mt-0.5 accent-danger"
+                    />
+                    <span>
+                      <strong>Delete out-of-range days &amp; items</strong> permanently
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <div>
           <label className={LABEL_CLS}>Default Timezone</label>
           <TimeZoneField value={defaultTz} onChange={setDefaultTz} />
@@ -916,6 +1135,7 @@ function StopDetailsForm({
                 <label className={LABEL_CLS}>Mode</label>
                 <select className={INPUT_CLS} value={travelMode} onChange={(e) => setTravelMode(e.target.value)}>
                   <option value="flight">Flight</option>
+                  <option value="train">Train</option>
                   <option value="drive">Drive</option>
                   <option value="walk">Walk</option>
                   <option value="boat">Boat</option>
@@ -1137,13 +1357,60 @@ function StopDetailsForm({
  * Lodging Details
  * ============================================================================ */
 
-function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose }) {
+function addDaysIsoStr(iso, delta) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return dt.toISOString().slice(0, 10);
+}
+
+function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose, isNew = false }) {
+  const isCreate = isNew || !lodging?.id;
   const [name, setName] = useState(lodging.name || '');
   const [address, setAddress] = useState(lodging.address || '');
   const [phone, setPhone] = useState(lodging.phone || '');
   const [checkInTime, setCheckInTime] = useState(lodging.check_in_time ? String(lodging.check_in_time).slice(0, 5) : '');
   const [checkOutTime, setCheckOutTime] = useState(lodging.check_out_time ? String(lodging.check_out_time).slice(0, 5) : '');
-  const [selectedDayIds, setSelectedDayIds] = useState(() => new Set(lodging.assigned_day_ids || []));
+  const [extraDates, setExtraDates] = useState([]);
+
+  const dayByDate = useMemo(() => {
+    const m = new Map();
+    for (const d of vm?.days || []) {
+      if (d.date) m.set(d.date, d);
+    }
+    return m;
+  }, [vm?.days]);
+
+  const nightDateOptions = useMemo(() => {
+    const dates = new Set();
+    for (const d of vm?.days || []) {
+      if (d.date) dates.add(d.date);
+    }
+    const start = vm?.raw?.start_date || vm?.days?.[0]?.date || '';
+    const end = vm?.raw?.end_date || '';
+    if (start && end && end >= start) {
+      let cur = start;
+      for (let i = 0; i < 120 && cur <= end; i += 1) {
+        dates.add(cur);
+        cur = addDaysIsoStr(cur, 1);
+      }
+    }
+    for (const iso of extraDates) {
+      if (iso) dates.add(iso);
+    }
+    return [...dates].sort((a, b) => a.localeCompare(b));
+  }, [vm?.days, vm?.raw?.start_date, vm?.raw?.end_date, extraDates]);
+
+  const initialDatesFromLodging = useMemo(() => {
+    const set = new Set();
+    for (const dId of lodging.assigned_day_ids || []) {
+      const d = vm?.dayById?.get(dId);
+      if (d?.date) set.add(d.date);
+    }
+    return set;
+  }, [lodging.assigned_day_ids, vm?.dayById]);
+
+  const [selectedDates, setSelectedDates] = useState(() => new Set(initialDatesFromLodging));
   const [confirmationCode, setConfirmationCode] = useState(lodging.confirmation || lodging.confirmation_code || '');
   const [bookingUrl, setBookingUrl] = useState(lodging.url || lodging.booking_url || '');
   const [cost, setCost] = useState((lodging.price ?? lodging.cost) != null ? String(lodging.price ?? lodging.cost) : '');
@@ -1159,7 +1426,8 @@ function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose }) {
     setPhone(lodging.phone || '');
     setCheckInTime(lodging.check_in_time ? String(lodging.check_in_time).slice(0, 5) : '');
     setCheckOutTime(lodging.check_out_time ? String(lodging.check_out_time).slice(0, 5) : '');
-    setSelectedDayIds(new Set(lodging.assigned_day_ids || []));
+    setSelectedDates(new Set(initialDatesFromLodging));
+    setExtraDates([]);
     setConfirmationCode(lodging.confirmation || lodging.confirmation_code || '');
     setBookingUrl(lodging.url || lodging.booking_url || '');
     const rawPrice = lodging.price ?? lodging.cost;
@@ -1168,13 +1436,24 @@ function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose }) {
     setNotes(lodging.notes || '');
     setError('');
     setSavedNotice(false);
-  }, [lodging.id, lodging.modified_on]);
+  }, [lodging.id, lodging.modified_on, initialDatesFromLodging]);
 
-  const toggleDay = (dId) => {
-    setSelectedDayIds((prev) => {
+  const toggleDate = (iso) => {
+    setSelectedDates((prev) => {
       const next = new Set(prev);
-      if (next.has(dId)) next.delete(dId);
-      else next.add(dId);
+      if (next.has(iso)) next.delete(iso);
+      else next.add(iso);
+      return next;
+    });
+  };
+
+  const handleAddNextNightOption = () => {
+    const last = nightDateOptions[nightDateOptions.length - 1] || new Date().toISOString().slice(0, 10);
+    const nextIso = nightDateOptions.length > 0 ? addDaysIsoStr(last, 1) : last;
+    setExtraDates((prev) => (prev.includes(nextIso) ? prev : [...prev, nextIso]));
+    setSelectedDates((prev) => {
+      const next = new Set(prev);
+      next.add(nextIso);
       return next;
     });
   };
@@ -1203,26 +1482,51 @@ function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    const trimmedName = name.trim();
+    if (isCreate && !trimmedName) {
+      setError('Enter a hotel or stay name.');
+      return;
+    }
     setSaving(true);
     setError('');
     setSavedNotice(false);
     try {
-      await api.json(`/api/trips/lodgings/${lodging.id}/`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: name.trim() || lodging.name,
-          address: address.trim(),
-          phone: phone.trim(),
-          check_in_time: checkInTime || null,
-          check_out_time: checkOutTime || null,
-          day_ids: Array.from(selectedDayIds),
-          confirmation: confirmationCode.trim(),
-          url: bookingUrl.trim(),
-          price: cost === '' ? null : Number(cost),
-          currency: currency.trim().toUpperCase(),
-          notes,
-        }),
-      });
+      // Ensure every selected date has a TripDay record before assigning day_ids
+      const resolvedDayIds = [];
+      for (const iso of [...selectedDates].sort()) {
+        const existing = dayByDate.get(iso);
+        if (existing) {
+          resolvedDayIds.push(existing.id);
+        } else {
+          const created = await api.json('/api/trips/days/', {
+            method: 'POST',
+            body: JSON.stringify({ trip_id: vm.raw.id, date: iso }),
+          });
+          if (created?.id) resolvedDayIds.push(created.id);
+        }
+      }
+
+      const payload = {
+        ...(isCreate ? { trip_id: vm.raw.id } : {}),
+        name: trimmedName || lodging.name,
+        address: address.trim(),
+        phone: phone.trim(),
+        check_in_time: checkInTime || null,
+        check_out_time: checkOutTime || null,
+        day_ids: resolvedDayIds,
+        confirmation: confirmationCode.trim(),
+        url: bookingUrl.trim(),
+        price: cost === '' ? null : Number(cost),
+        currency: currency.trim().toUpperCase(),
+        notes,
+      };
+      await api.json(
+        isCreate ? '/api/trips/lodgings/' : `/api/trips/lodgings/${lodging.id}/`,
+        {
+          method: isCreate ? 'POST' : 'PATCH',
+          body: JSON.stringify(payload),
+        },
+      );
       await onReload();
       onClose?.();
     } catch (err) {
@@ -1263,30 +1567,35 @@ function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose }) {
             <input type="time" className={INPUT_CLS} value={checkOutTime} onChange={(e) => setCheckOutTime(e.target.value)} />
           </div>
         </div>
-        {vm?.days?.length > 0 && (
-          <div>
-            <label className={LABEL_CLS}>Nights Assigned</label>
-            <div className="flex flex-wrap gap-1.5">
-              {vm.days.map((d) => {
-                const active = selectedDayIds.has(d.id);
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => toggleDay(d.id)}
-                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      active
-                        ? 'border-ink bg-ink text-surface'
-                        : 'border-border bg-surface text-ink-muted hover:bg-surface-subtle hover:text-ink'
-                    }`}
-                  >
-                    {formatShortDate(d.date)}
-                  </button>
-                );
-              })}
-            </div>
+        <div>
+          <label className={LABEL_CLS}>Nights Assigned</label>
+          <div className="flex flex-wrap gap-1.5">
+            {nightDateOptions.map((iso) => {
+              const active = selectedDates.has(iso);
+              return (
+                <button
+                  key={iso}
+                  type="button"
+                  onClick={() => toggleDate(iso)}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-ink bg-ink text-surface'
+                      : 'border-border bg-surface text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                  }`}
+                >
+                  {formatShortDate(iso)}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={handleAddNextNightOption}
+              className="rounded-full border border-dashed border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:border-accent hover:text-accent"
+            >
+              + Next day
+            </button>
           </div>
-        )}
+        </div>
       </div>
 
       <div className={SECTION_CLS}>
@@ -1327,9 +1636,13 @@ function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose }) {
         </div>
       </div>
       <div className="flex items-center justify-between border-t border-border pt-3">
-        <button type="button" onClick={handleDelete} disabled={saving} className="text-xs font-medium text-danger hover:underline">
-          Delete stay
-        </button>
+        {!isCreate ? (
+          <button type="button" onClick={handleDelete} disabled={saving} className="text-xs font-medium text-danger hover:underline">
+            Delete stay
+          </button>
+        ) : (
+          <span />
+        )}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -1344,7 +1657,7 @@ function LodgingDetailsForm({ vm, lodging, canEdit, onReload, onClose }) {
             disabled={saving}
             className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-surface hover:opacity-90 disabled:opacity-50"
           >
-            {saving ? 'Saving…' : 'Save changes'}
+            {saving ? 'Saving…' : isCreate ? 'Add stay' : 'Save changes'}
           </button>
         </div>
       </div>
@@ -2200,12 +2513,29 @@ function AddItemPanel({ vm, day, defaultLegId = null, isIdeaMode = false, canEdi
           className="min-w-0 max-w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-base font-medium text-ink focus:border-accent focus:outline-none sm:text-sm"
         >
           <option value="custom">Custom</option>
+          <option value="stay">Hotel / Stay</option>
           {!isIdeaMode && <option value="ideas">Ideas ({vm.ideas?.length || 0})</option>}
           <option value="search">Search Places</option>
         </select>
       </div>
 
       {error && <p className="rounded bg-danger-soft px-2.5 py-1.5 text-xs text-danger">{error}</p>}
+
+      {mode === 'stay' && (
+        <LodgingDetailsForm
+          key={`new-stay-${isIdeaMode ? 'idea' : (day?.id ?? 'none')}`}
+          vm={vm}
+          lodging={{
+            id: null,
+            assigned_day_ids: !isIdeaMode && day?.id ? [day.id] : [],
+            currency: vm.raw?.currency || 'USD',
+          }}
+          canEdit={canEdit}
+          onReload={onReload}
+          onClose={onClose}
+          isNew
+        />
+      )}
 
       {mode === 'custom' && (
         <StopDetailsForm

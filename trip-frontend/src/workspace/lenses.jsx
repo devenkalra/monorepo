@@ -63,6 +63,14 @@ function ClockIcon() {
 
 function EntityIcon({ kind, travelMode, className = 'h-5 w-5 shrink-0' }) {
   if (kind === 'travel') {
+    if (travelMode === 'train') {
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <rect x="6" y="4" width="12" height="13" rx="2.5" />
+          <path d="M6 11h12M9 14h.01M15 14h.01M8 17l-2 3M16 17l2 3M9 7.5h6" />
+        </svg>
+      );
+    }
     if (travelMode === 'drive') {
       return (
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -122,6 +130,19 @@ function EntityIcon({ kind, travelMode, className = 'h-5 w-5 shrink-0' }) {
 
 function ItemPlaceholderArt({ kind, travelMode }) {
   if (kind === 'travel') {
+    if (travelMode === 'train') {
+      return (
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-indigo-100 via-sky-50 to-indigo-50">
+          <svg aria-hidden="true" viewBox="0 0 48 48" className="h-9 w-9">
+            <rect x="13" y="9" width="22" height="23" rx="5" fill="#4f46e5" />
+            <rect x="16.5" y="13" width="15" height="8" rx="2" fill="#e0e7ff" />
+            <circle cx="18.5" cy="26.5" r="2" fill="#fde68a" />
+            <circle cx="29.5" cy="26.5" r="2" fill="#fde68a" />
+            <path d="M17 32l-4 7M31 32l4 7M15 36.5h18" stroke="#312e81" strokeWidth="2.4" strokeLinecap="round" />
+          </svg>
+        </div>
+      );
+    }
     if (travelMode === 'drive') {
       return (
         <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-amber-100 via-orange-50 to-amber-50">
@@ -792,9 +813,9 @@ export function ItineraryView() {
                             );
                           })}
 
-                          {/* Mindtrip-style outline "+ Add" pill below each day's items */}
+                          {/* Mindtrip-style outline "+ Add" & "+ Stay" pills below each day's items */}
                           {vm.canEdit && (
-                            <div className="pt-0.5">
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
                               <button
                                 type="button"
                                 onClick={() => setInspect(`add:${day.id}`)}
@@ -802,6 +823,14 @@ export function ItineraryView() {
                               >
                                 <span className="text-base leading-none">+</span>
                                 <span>Add</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInspect(`add-stay:${day.id}`)}
+                                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-sm font-medium text-ink-muted transition-colors hover:border-ink hover:bg-surface-subtle hover:text-ink"
+                              >
+                                <span className="text-base leading-none">+</span>
+                                <span>Stay</span>
                               </button>
                             </div>
                           )}
@@ -1078,17 +1107,22 @@ export function IdeasView() {
   const { vm, inspectParam, setInspect, reloadTrip } = useOutletContext();
   const [query, setQuery] = useState('');
   const [legFilter, setLegFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('all');
   const [busyId, setBusyId] = useState(null);
   const [showAi, setShowAi] = useState(false);
   const [previewedIdea, setPreviewedIdea] = useState(null);
   const [error, setError] = useState('');
 
   const filteredIdeas = useMemo(() => {
+    if (typeFilter === 'stay') return [];
     const q = query.trim().toLowerCase();
     return vm.ideas.filter((idea) => {
       if (legFilter !== 'all') {
         if (legFilter === 'none' && idea.leg_id) return false;
         if (legFilter !== 'none' && String(idea.leg_id) !== legFilter) return false;
+      }
+      if (typeFilter !== 'all' && (idea.stop_type || idea.kind || 'activity') !== typeFilter) {
+        return false;
       }
       if (!q) return true;
       return (
@@ -1097,7 +1131,43 @@ export function IdeasView() {
         (idea.notes || '').toLowerCase().includes(q)
       );
     });
-  }, [vm.ideas, query, legFilter]);
+  }, [vm.ideas, query, legFilter, typeFilter]);
+
+  const unassignedStays = useMemo(
+    () => (vm.lodgings || []).filter((l) => (l.assigned_day_ids || []).length === 0),
+    [vm.lodgings],
+  );
+
+  const filteredIdeaStays = useMemo(() => {
+    if (typeFilter !== 'all' && typeFilter !== 'stay') return [];
+    if (legFilter !== 'all' && legFilter !== 'none') return [];
+    const q = query.trim().toLowerCase();
+    return unassignedStays.filter((stay) => {
+      if (!q) return true;
+      return (
+        (stay.name || '').toLowerCase().includes(q) ||
+        (stay.address || '').toLowerCase().includes(q) ||
+        (stay.notes || '').toLowerCase().includes(q)
+      );
+    });
+  }, [unassignedStays, query, legFilter, typeFilter]);
+
+  const handleAssignStayToDay = async (stayId, targetDayId) => {
+    if (!targetDayId || !vm.canEdit) return;
+    setBusyId(`stay-${stayId}`);
+    setError('');
+    try {
+      await api.json(`/api/trips/lodgings/${stayId}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ day_ids: [Number(targetDayId)] }),
+      });
+      await reloadTrip();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleAssignToDay = async (ideaId, targetDayId) => {
     if (!targetDayId || !vm.canEdit) return;
@@ -1142,6 +1212,13 @@ export function IdeasView() {
             </button>
             <button
               type="button"
+              onClick={() => setInspect('add-stay:0')}
+              className="min-h-10 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+            >
+              + Stay
+            </button>
+            <button
+              type="button"
               onClick={() => setShowAi((v) => !v)}
               className={`min-h-10 rounded-full border px-3.5 text-xs font-medium transition-colors ${
                 showAi
@@ -1180,6 +1257,7 @@ export function IdeasView() {
           />
           {vm.legs.length > 0 && (
             <select
+              aria-label="Filter by leg"
               value={legFilter}
               onChange={(e) => setLegFilter(e.target.value)}
               className="min-h-9 rounded-lg border border-border bg-surface px-2.5 text-xs text-ink"
@@ -1191,18 +1269,109 @@ export function IdeasView() {
               ))}
             </select>
           )}
+          <select
+            aria-label="Filter by type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="min-h-9 rounded-lg border border-border bg-surface px-2.5 text-xs text-ink"
+          >
+            <option value="all">All types</option>
+            <option value="activity">Activity</option>
+            <option value="food">Food</option>
+            <option value="travel">Travel</option>
+            <option value="event">Event</option>
+            <option value="stay">Stay</option>
+          </select>
         </div>
       </div>
 
-      {/* Ideas Photo Grid */}
-      {filteredIdeas.length === 0 ? (
+      {/* Ideas Photo Grid (Stops + Unassigned Stays) */}
+      {filteredIdeas.length === 0 && filteredIdeaStays.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-surface p-8 text-center text-sm text-ink-muted">
-          {vm.ideas.length === 0
-            ? 'No ideas yet. Click "+ Add idea" to add custom places or search Google Places.'
+          {vm.ideas.length === 0 && unassignedStays.length === 0
+            ? 'No ideas yet. Click "+ Add idea" or "+ Stay" to collect places, travel, and hotels.'
             : 'No ideas match your filter.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredIdeaStays.map((stay) => {
+            const param = makeInspectParam('lodging', stay.id);
+            const isSelected = inspectParam === param;
+            const thumbUrl = getFirstImageUrl(stay);
+            return (
+              <div
+                key={`stay-idea-${stay.id}`}
+                onClick={() => setInspect(param)}
+                className={`group flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-surface transition-all ${
+                  isSelected
+                    ? 'border-accent ring-1 ring-accent'
+                    : 'border-border hover:border-ink/25 hover:shadow-sm'
+                }`}
+              >
+                <div className="relative h-36 w-full overflow-hidden bg-surface-subtle">
+                  {thumbUrl ? (
+                    <img
+                      src={thumbUrl}
+                      alt={stay.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center">
+                      <ItemPlaceholderArt kind="lodging" />
+                    </div>
+                  )}
+                  <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-surface/90 px-2 py-0.5 text-[11px] font-medium text-ink shadow-xs backdrop-blur-xs">
+                    <EntityIcon kind="lodging" className="h-3 w-3" />
+                    Stay
+                  </span>
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col p-3">
+                  <div className="line-clamp-2 text-sm font-semibold leading-snug text-ink">
+                    {stay.name}
+                  </div>
+                  {stay.address && (
+                    <div className="mt-1 line-clamp-2 text-[11px] text-ink-muted">{stay.address}</div>
+                  )}
+                  <div
+                    className="mt-auto flex items-center gap-2 pt-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {vm.canEdit && vm.days.length > 0 && (
+                      <select
+                        aria-label={`Assign ${stay.name} to night`}
+                        defaultValue=""
+                        disabled={busyId === `stay-${stay.id}`}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val) handleAssignStayToDay(stay.id, val);
+                          e.target.value = '';
+                        }}
+                        className="min-h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface-subtle px-2 text-xs font-medium text-ink hover:border-accent"
+                      >
+                        <option value="">
+                          {busyId === `stay-${stay.id}` ? 'Assigning…' : 'Assign Night…'}
+                        </option>
+                        {vm.days.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {formatShortDate(d.date)}
+                            {d.title ? ` — ${d.title}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setInspect(param)}
+                      className="min-h-8 shrink-0 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-ink-muted hover:border-ink/30 hover:text-ink"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
           {filteredIdeas.map((idea, idx) => {
             const param = makeInspectParam('stop', idea.id, idea.stop_type);
             const isSelected = inspectParam === param;
@@ -1291,9 +1460,94 @@ export const TableView = TripTableView;
  * ============================================================================ */
 
 export function MediaDocsView() {
-  const { vm, inspectParam, setInspect } = useOutletContext();
+  const { vm, inspectParam, setInspect, reloadTrip } = useOutletContext();
   const [kindFilter, setKindFilter] = useState('all');
-  const [viewMode, setViewMode] = useState('tile'); // 'tile' | 'list' | 'carousel'
+  const [viewMode, setViewMode] = useState('tile');
+  const [busyDocId, setBusyDocId] = useState(null);
+  const [docError, setDocError] = useState('');
+
+  const handleUnlinkDoc = async (doc) => {
+    if (!vm.canEdit || busyDocId || doc.entityType === 'trip') return;
+    setBusyDocId(doc.id);
+    setDocError('');
+    try {
+      await api.json(`/api/trips/attachments/${doc.id}/unlink/`, { method: 'POST' });
+      await reloadTrip?.();
+    } catch (err) {
+      setDocError(err.message || 'Could not unlink document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleLinkDocToTarget = async (doc, targetValue) => {
+    if (!vm.canEdit || !targetValue || busyDocId) return;
+    const [targetKind, rawId] = String(targetValue).split(':');
+    const id = Number(rawId);
+    if (!id) return;
+    setBusyDocId(doc.id);
+    setDocError('');
+    try {
+      const payload =
+        targetKind === 'lodging'
+          ? { lodging_id: id, stop_id: null }
+          : { stop_id: id, lodging_id: null };
+      await api.json(`/api/trips/attachments/${doc.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      await reloadTrip?.();
+    } catch (err) {
+      setDocError(err.message || 'Could not link document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const linkTargets = useMemo(() => {
+    const items = [];
+    for (const s of vm.allScheduledStops || []) {
+      items.push({
+        value: `stop:${s.id}`,
+        label: `${s.day?.date ? `${formatShortDate(s.day.date)} · ` : ''}${s.title || 'Untitled'}`,
+      });
+    }
+    for (const l of vm.lodgings || []) {
+      items.push({
+        value: `lodging:${l.id}`,
+        label: `Stay · ${l.name || 'Lodging'}`,
+      });
+    }
+    for (const idea of vm.ideas || []) {
+      items.push({
+        value: `stop:${idea.id}`,
+        label: `Idea · ${idea.title || 'Untitled'}`,
+      });
+    }
+    return items;
+  }, [vm.allScheduledStops, vm.lodgings, vm.ideas]);
+
+  const handleDeleteDoc = async (doc) => {
+    if (!vm.canEdit || busyDocId) return;
+    const label = doc.title || doc.address || doc.url || 'this document';
+    if (
+      !window.confirm(
+        `Delete "${label}" from all items in this trip and remove the uploaded file? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setBusyDocId(doc.id);
+    setDocError('');
+    try {
+      await api.json(`/api/trips/attachments/${doc.id}/?delete_all=1`, { method: 'DELETE' });
+      await reloadTrip?.();
+    } catch (err) {
+      setDocError(err.message || 'Could not delete document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  }; // 'tile' | 'list' | 'carousel'
 
   const filteredDocs = useMemo(() => {
     return vm.documents.filter((d) => {
@@ -1372,6 +1626,10 @@ export function MediaDocsView() {
         </div>
       </div>
 
+      {docError && (
+        <div className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{docError}</div>
+      )}
+
       {grouped.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-surface px-4 py-10 text-center text-xs text-ink-muted">
           No files or links attached yet. Tap any itinerary item and open the Media & Docs tab to upload.
@@ -1386,13 +1644,60 @@ export function MediaDocsView() {
           }}
           onInspectItem={(doc) => setInspect(makeInspectParam(doc.entityType, doc.entityId, doc.stopType))}
           renderAction={(doc) => (
-            <button
-              type="button"
-              onClick={() => setInspect(makeInspectParam(doc.entityType, doc.entityId, doc.stopType))}
-              className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-accent hover:text-accent"
-            >
-              Inspect item
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {doc.entityType !== 'trip' && (
+                <button
+                  type="button"
+                  onClick={() => setInspect(makeInspectParam(doc.entityType, doc.entityId, doc.stopType))}
+                  className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-accent hover:text-accent"
+                >
+                  Inspect item
+                </button>
+              )}
+              {vm.canEdit && (
+                <>
+                  {doc.entityType !== 'trip' ? (
+                    <button
+                      type="button"
+                      disabled={busyDocId === doc.id}
+                      onClick={() => handleUnlinkDoc(doc)}
+                      title="Unlink from this item (keeps document in Media & Docs)"
+                      className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:border-accent hover:text-accent disabled:opacity-50"
+                    >
+                      Unlink
+                    </button>
+                  ) : linkTargets.length > 0 ? (
+                    <select
+                      aria-label="Link document to item"
+                      defaultValue=""
+                      disabled={busyDocId === doc.id}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val) handleLinkDocToTarget(doc, val);
+                        e.target.value = '';
+                      }}
+                      className="h-7 max-w-[160px] rounded-md border border-border bg-surface px-2 text-xs text-ink"
+                    >
+                      <option value="">Link to item…</option>
+                      {linkTargets.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={busyDocId === doc.id}
+                    onClick={() => handleDeleteDoc(doc)}
+                    title="Delete from all items & remove uploaded file"
+                    className="rounded-md border border-danger/30 bg-surface px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-soft disabled:opacity-50"
+                  >
+                    Delete
+                  </button>
+                </>
+              )}
+            </div>
           )}
         />
       ) : (
@@ -1436,6 +1741,51 @@ export function MediaDocsView() {
                               isSelected={isSelected}
                               subtitle={doc.entityTitle}
                               onClick={() => setInspect(param)}
+                              action={
+                                vm.canEdit ? (
+                                  <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                    {doc.entityType !== 'trip' ? (
+                                      <button
+                                        type="button"
+                                        disabled={busyDocId === doc.id}
+                                        onClick={() => handleUnlinkDoc(doc)}
+                                        title="Unlink from this item (keeps in Media & Docs)"
+                                        className="text-[11px] font-medium text-ink-muted hover:text-accent disabled:opacity-50"
+                                      >
+                                        Unlink
+                                      </button>
+                                    ) : linkTargets.length > 0 ? (
+                                      <select
+                                        aria-label="Link document to item"
+                                        defaultValue=""
+                                        disabled={busyDocId === doc.id}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (val) handleLinkDocToTarget(doc, val);
+                                          e.target.value = '';
+                                        }}
+                                        className="max-w-[105px] rounded border border-border bg-surface px-1 py-0.5 text-[11px] text-ink"
+                                      >
+                                        <option value="">Link to…</option>
+                                        {linkTargets.map((t) => (
+                                          <option key={t.value} value={t.value}>
+                                            {t.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      disabled={busyDocId === doc.id}
+                                      onClick={() => handleDeleteDoc(doc)}
+                                      title="Delete file from trip"
+                                      className="text-[11px] font-medium text-ink-muted hover:text-danger disabled:opacity-50"
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                ) : null
+                              }
                             />
                           );
                         })}
@@ -1469,7 +1819,56 @@ export function MediaDocsView() {
                               isSelected={isSelected}
                               subtitle={[typeLabel, doc.entityTitle].filter(Boolean).join(' · ')}
                               onClick={() => setInspect(param)}
-                              rightSlot={<span className="shrink-0 text-sm text-ink-muted/60">›</span>}
+                              rightSlot={
+                                vm.canEdit ? (
+                                  <div
+                                    className="flex shrink-0 items-center gap-2"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {doc.entityType !== 'trip' ? (
+                                      <button
+                                        type="button"
+                                        disabled={busyDocId === doc.id}
+                                        onClick={() => handleUnlinkDoc(doc)}
+                                        title="Unlink from this item (keeps in Media & Docs)"
+                                        className="text-xs font-medium text-ink-muted hover:text-accent disabled:opacity-50"
+                                      >
+                                        Unlink
+                                      </button>
+                                    ) : linkTargets.length > 0 ? (
+                                      <select
+                                        aria-label="Link document to item"
+                                        defaultValue=""
+                                        disabled={busyDocId === doc.id}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (val) handleLinkDocToTarget(doc, val);
+                                          e.target.value = '';
+                                        }}
+                                        className="h-7 max-w-[150px] rounded border border-border bg-surface px-1.5 text-xs text-ink"
+                                      >
+                                        <option value="">Link to item…</option>
+                                        {linkTargets.map((t) => (
+                                          <option key={t.value} value={t.value}>
+                                            {t.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      disabled={busyDocId === doc.id}
+                                      onClick={() => handleDeleteDoc(doc)}
+                                      title="Delete file from trip"
+                                      className="text-xs font-medium text-ink-muted hover:text-danger disabled:opacity-50"
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="shrink-0 text-sm text-ink-muted/60">›</span>
+                                )
+                              }
                             />
                           );
                         })}

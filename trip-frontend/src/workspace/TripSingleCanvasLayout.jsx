@@ -38,6 +38,7 @@ export default function TripSingleCanvasLayout() {
   const [shareOpen, setShareOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [copying, setCopying] = useState(false);
   const menuRef = useRef(null);
 
   const inspectParam = searchParams.get('inspect') || '';
@@ -112,6 +113,25 @@ export default function TripSingleCanvasLayout() {
       setError(err.message);
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleCopyTrip = async () => {
+    if (!rawTrip || copying) return;
+    setMenuOpen(false);
+    setCopying(true);
+    try {
+      const copied = await api.json(`/api/trips/trips/${rawTrip.id}/copy/`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (copied?.id) {
+        navigate(`/trips/${copied.id}/itinerary`);
+      }
+    } catch (err) {
+      setError(err.message || 'Could not copy trip.');
+    } finally {
+      setCopying(false);
     }
   };
 
@@ -343,6 +363,18 @@ export default function TripSingleCanvasLayout() {
 
             <HelpButton />
 
+            {/* Read-only viewers get a prominent Copy Trip button in the top bar */}
+            {!vm.canEdit && (
+              <button
+                type="button"
+                onClick={handleCopyTrip}
+                disabled={copying}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-accent px-3.5 text-xs font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {copying ? 'Copying…' : 'Copy Trip'}
+              </button>
+            )}
+
             {/* ⋯ Overflow Menu */}
             <div ref={menuRef} className="relative">
               <button
@@ -365,6 +397,14 @@ export default function TripSingleCanvasLayout() {
                     className="flex min-h-10 w-full items-center px-3.5 text-left text-sm font-medium text-ink hover:bg-surface-subtle"
                   >
                     Trip Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyTrip}
+                    disabled={copying}
+                    className="flex min-h-10 w-full items-center px-3.5 text-left text-sm font-medium text-ink hover:bg-surface-subtle disabled:opacity-50"
+                  >
+                    {copying ? 'Copying…' : 'Copy Trip'}
                   </button>
                   <button
                     type="button"
@@ -408,9 +448,12 @@ export default function TripSingleCanvasLayout() {
               }
             >
               {tab.label}
-              {tab.to === 'ideas' && vm.ideas.length > 0 && (
-                <span className="ml-1.5 opacity-75">{vm.ideas.length}</span>
-              )}
+              {tab.to === 'ideas' && (() => {
+                const count =
+                  vm.ideas.length +
+                  (vm.lodgings || []).filter((l) => (l.assigned_day_ids || []).length === 0).length;
+                return count > 0 ? <span className="ml-1.5 opacity-75">{count}</span> : null;
+              })()}
             </NavLink>
           ))}
         </nav>
