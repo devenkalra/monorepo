@@ -2,12 +2,12 @@
 
 @theme {
   --color-surface: #ffffff;
-  --color-surface-subtle: #f7f6f2;
-  --color-ink: #1c1917;
-  --color-ink-muted: #667075;
+  --color-surface-subtle: #f6f6f7;
+  --color-ink: #18181b;
+  --color-ink-muted: #71717a;
   --color-accent: #0f766e;
   --color-accent-soft: #f0fdfa;
-  --color-border: #e5e3dc;
+  --color-border: #e4e4e7;
   --color-warn: #b45309;
   --color-warn-soft: #fffbeb;
   --color-danger: #b91c1c;
@@ -17,7 +17,7 @@
 }
 
 :root {
-  --bg-color: var(--color-surface-subtle);
+  --bg-color: var(--color-surface);
   --surface-color: var(--color-surface);
   --text-color: var(--color-ink);
   --text-muted: var(--color-ink-muted);
@@ -26,6 +26,14 @@
 }
 
 html, body, #root { height: 100%; }
+html, body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+/* Ensure MapLibre HTML markers & popups always paint above the WebGL canvas */
+.maplibregl-canvas-container { z-index: 0; }
+.maplibregl-marker { z-index: 5; }
+.maplibregl-popup { z-index: 20; }
 body {
   margin: 0;
   font-family: "Figtree", system-ui, sans-serif;
@@ -2833,5 +2841,19 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+@media print {
+  @page {
+    margin: 0.55in;
+  }
+  html, body {
+    background: #fff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .trip-report-sheet {
+    padding: 0 !important;
+  }
 }
 

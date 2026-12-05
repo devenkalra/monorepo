@@ -1,6 +1,7 @@
 import re
 
 from django.contrib.auth import get_user_model
+from django.db.models import F
 from rest_framework import serializers
 
 from gallery.models import Gallery, UserMedia
@@ -142,6 +143,14 @@ class TripStopAttachmentSerializer(PreserveOwnerMixin, serializers.ModelSerializ
         return attrs
 
     def create(self, validated_data):
+        if 'sort_order' not in validated_data:
+            stop = validated_data.get('stop')
+            lodging = validated_data.get('lodging')
+            if stop is not None:
+                TripStopAttachment.objects.filter(stop=stop).update(sort_order=F('sort_order') + 1)
+            elif lodging is not None:
+                TripStopAttachment.objects.filter(lodging=lodging).update(sort_order=F('sort_order') + 1)
+            validated_data['sort_order'] = 0
         item = TripStopAttachment(**validated_data)
         item.fill_map_urls()
         item.save()
@@ -182,7 +191,9 @@ class TripStopSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
         fields = [
             'id', 'user', 'trip', 'trip_id', 'day', 'day_id', 'leg', 'leg_id',
             'kind', 'travel_mode', 'text',
-            'description', 'loc', 'arrive_loc', 'cat', 'price', 'currency', 'person', 'confirmation',
+            'description', 'loc', 'arrive_loc',
+            'lat', 'lng', 'arrive_lat', 'arrive_lng',
+            'cat', 'price', 'currency', 'person', 'confirmation',
             'status', 'done', 'start_time', 'duration_minutes', 'timezone', 'arrive_timezone',
             'extra', 'sort_order', 'attachments',
             'created_at', 'modified_on',
@@ -239,6 +250,22 @@ class TripStopSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
             attrs['duration_minutes'] = None
         if kind != TripStop.KIND_TRAVEL:
             attrs['arrive_timezone'] = ''
+        if attrs.get('lat') is not None and attrs.get('lng') is not None:
+            loc_val = attrs.get('loc', getattr(self.instance, 'loc', '') or '')
+            attrs['geocoded_loc'] = (loc_val or '').strip()
+        elif self.instance is not None and 'loc' in attrs:
+            new_loc = (attrs.get('loc') or '').strip()
+            if new_loc != (self.instance.geocoded_loc or '').strip():
+                attrs['lat'] = None
+                attrs['lng'] = None
+        if attrs.get('arrive_lat') is not None and attrs.get('arrive_lng') is not None:
+            arr_val = attrs.get('arrive_loc', getattr(self.instance, 'arrive_loc', '') or '')
+            attrs['geocoded_arrive_loc'] = (arr_val or '').strip()
+        elif self.instance is not None and 'arrive_loc' in attrs:
+            new_arr = (attrs.get('arrive_loc') or '').strip()
+            if new_arr != (self.instance.geocoded_arrive_loc or '').strip():
+                attrs['arrive_lat'] = None
+                attrs['arrive_lng'] = None
         return attrs
 
 
@@ -369,12 +396,13 @@ class TripLodgingSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
         model = TripLodging
         fields = [
             'id', 'user', 'trip', 'trip_id', 'name', 'address', 'phone', 'url',
+            'lat', 'lng',
             'confirmation', 'status', 'price', 'currency', 'person',
             'notes', 'check_in_time', 'check_out_time',
             'day_ids', 'assigned_day_ids', 'maps_url', 'day_count', 'attachments',
             'created_at', 'modified_on',
         ]
-        read_only_fields = ['trip']
+        read_only_fields = ['trip', 'lat', 'lng']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -398,6 +426,15 @@ class TripLodgingSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         day_ids = validated_data.pop('day_ids', None)
+        if 'address' in validated_data or 'name' in validated_data:
+            new_addr = (
+                validated_data.get('address', instance.address)
+                or validated_data.get('name', instance.name)
+                or ''
+            ).strip()
+            if new_addr != (instance.geocoded_address or '').strip():
+                validated_data['lat'] = None
+                validated_data['lng'] = None
         lodging = super().update(instance, validated_data)
         if day_ids is not None:
             self._assign_days(lodging, day_ids)
@@ -467,11 +504,11 @@ class TripLegSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
     class Meta:
         model = TripLeg
         fields = [
-            'id', 'user', 'trip', 'trip_id', 'name', 'location', 'timezone',
+            'id', 'user', 'trip', 'trip_id', 'name', 'location', 'lat', 'lng', 'timezone',
             'notes', 'sort_order', 'day_ids', 'assigned_day_ids',
             'created_at', 'modified_on',
         ]
-        read_only_fields = ['trip']
+        read_only_fields = ['trip', 'lat', 'lng']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -483,6 +520,11 @@ class TripLegSerializer(PreserveOwnerMixin, serializers.ModelSerializer):
         return _zone(value)
 
     def validate(self, attrs):
+        if self.instance is not None and 'location' in attrs:
+            new_loc = (attrs.get('location') or '').strip()
+            if new_loc != (self.instance.geocoded_location or '').strip():
+                attrs['lat'] = None
+                attrs['lng'] = None
         day_ids = attrs.get('day_ids')
         trip = attrs.get('trip') or getattr(self.instance, 'trip', None)
         if day_ids is not None and trip is not None:
@@ -536,7 +578,7 @@ class TripLodgingSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = TripLodging
         fields = [
-            'id', 'name', 'address', 'phone', 'url', 'confirmation',
+            'id', 'name', 'address', 'lat', 'lng', 'phone', 'url', 'confirmation',
             'status', 'price', 'currency', 'person',
             'notes', 'check_in_time', 'check_out_time', 'maps_url', 'attachments',
         ]

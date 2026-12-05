@@ -71,6 +71,7 @@ export default function TripListPage() {
           title: title.trim(),
           start_date: startDate || null,
           end_date: endDate || null,
+          generate_days: Boolean(startDate && endDate),
         }),
       });
       if (created?.id) {
@@ -96,11 +97,15 @@ export default function TripListPage() {
       const fd = new FormData();
       fd.append('file', file);
       const data = await api.json('/api/trips/trips/import/', { method: 'POST', body: fd });
-      const firstId = data?.trip_id || data?.id || data?.trips?.[0]?.id;
+      const importedTrips = Array.isArray(data?.trips) ? data.trips : [];
+      const firstId = importedTrips[0]?.id || data?.trip_id || data?.id;
+      await loadTrips();
       if (firstId) {
-        navigate(`/trips/${firstId}/itinerary`);
-      } else {
-        await loadTrips();
+        const notice =
+          importedTrips.length > 1
+            ? `Imported ${importedTrips.length} trips from ${file.name}. Showing "${importedTrips[0]?.title || 'first trip'}".`
+            : `Imported "${importedTrips[0]?.title || file.name}" successfully.`;
+        navigate(`/trips/${firstId}/itinerary`, { state: { importNotice: notice } });
       }
     } catch (err) {
       setError(err.message);

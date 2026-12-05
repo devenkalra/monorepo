@@ -2,6 +2,10 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    GoogleMapTileView,
+    PlacesPhotoView,
+    PlacesReviewsView,
+    PlacesSearchView,
     PublicTripView,
     TripCommentViewSet,
     TripDayViewSet,
@@ -33,5 +37,9 @@ router.register(r'comments', TripCommentViewSet, basename='trip-comment')
 
 urlpatterns = [
     path('public/<str:token>/', PublicTripView.as_view(), name='trip-public'),
+    path('places/search/', PlacesSearchView.as_view(), name='trip-places-search'),
+    path('places/photo/', PlacesPhotoView.as_view(), name='trip-places-photo'),
+    path('places/reviews/', PlacesReviewsView.as_view(), name='trip-places-reviews'),
+    path('map/tiles/<str:layer>/<int:z>/<int:x>/<int:y>/', GoogleMapTileView.as_view(), name='trip-map-tile'),
     path('', include(router.urls)),
 ]

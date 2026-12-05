@@ -4,13 +4,14 @@ import TripApp from './components/TripApp';
 import { PublicTripView } from './components/TripCollaboration';
 import NavLab from './navlab/NavLab';
 import TripListPage from './workspace/TripListPage';
-import TripWorkspaceLayout from './workspace/TripWorkspaceLayout';
+import TripSingleCanvasLayout from './workspace/TripSingleCanvasLayout';
 import {
-  CalendarLens,
-  DocumentsLens,
-  ItineraryLens,
-  ReportLens,
-  TableLens,
+  CalendarView,
+  IdeasView,
+  ItineraryView,
+  MediaDocsView,
+  ReportView,
+  TableView,
 } from './workspace/lenses';
 
 function RootRedirect() {
@@ -31,13 +32,15 @@ export default function App() {
     <Routes>
       <Route path="/" element={<RootRedirect />} />
       <Route path="/trips" element={<TripListPage />} />
-      <Route path="/trips/:tripId" element={<TripWorkspaceLayout />}>
+      <Route path="/trips/:tripId" element={<TripSingleCanvasLayout />}>
         <Route index element={<Navigate to="itinerary" replace />} />
-        <Route path="itinerary" element={<ItineraryLens />} />
-        <Route path="table" element={<TableLens />} />
-        <Route path="calendar" element={<CalendarLens />} />
-        <Route path="documents" element={<DocumentsLens />} />
-        <Route path="report" element={<ReportLens />} />
+        <Route path="itinerary" element={<ItineraryView />} />
+        <Route path="ideas" element={<IdeasView />} />
+        <Route path="calendar" element={<CalendarView />} />
+        <Route path="table" element={<TableView />} />
+        <Route path="media" element={<MediaDocsView />} />
+        <Route path="documents" element={<Navigate to="../media" replace />} />
+        <Route path="report" element={<ReportView />} />
       </Route>
 
       <Route path="/share/:token" element={<PublicTripView />} />

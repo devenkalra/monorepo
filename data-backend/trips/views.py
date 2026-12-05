@@ -225,6 +225,25 @@ class TripViewSet(TripAccessMixin, viewsets.ModelViewSet):
         self._require_owner(instance)
         instance.delete()
 
+    @action(detail=True, methods=['post'], url_path='geocode')
+    def geocode(self, request, pk=None):
+        from .places import geocode_trip_scope
+
+        trip = self.get_object()
+        scope = (request.data.get('scope') or 'trip').strip().lower()
+        if scope not in ('trip', 'leg', 'day'):
+            scope = 'trip'
+        raw_target = request.data.get('target_id')
+        try:
+            target_id = int(raw_target) if raw_target not in (None, '') else None
+        except (TypeError, ValueError):
+            target_id = None
+        try:
+            summary = geocode_trip_scope(trip, scope=scope, target_id=target_id)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(summary)
+
     @action(detail=True, methods=['post'], url_path='public-link')
     def public_link(self, request, pk=None):
         """Owner-only: enable/disable or regenerate the obfuscated public read-only link."""
@@ -431,17 +450,30 @@ class TripViewSet(TripAccessMixin, viewsets.ModelViewSet):
         """Insert a new day at `date`; when `ripple` is true, push days >= `date` forward by +1 day."""
         trip = self.get_object()
         self._require_edit(trip)
-        target = parse_date(str(request.data.get('date') or ''))
-        if not target:
-            return Response({'date': 'Valid date is required.'}, status=status.HTTP_400_BAD_REQUEST)
-        ripple = bool(request.data.get('ripple', True))
-        title = (request.data.get('title') or '').strip()
+        raw_date = str(request.data.get('date') or '').strip()
         leg_id = request.data.get('leg_id')
         leg = None
         if leg_id is not None and leg_id != '':
             leg = trip.legs.filter(pk=leg_id).first()
             if not leg:
                 return Response({'leg_id': 'Leg does not belong to this trip.'}, status=status.HTTP_400_BAD_REQUEST)
+        if raw_date:
+            target = parse_date(raw_date)
+            if not target:
+                return Response({'date': 'Valid date is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            last_leg_day = trip.days.filter(leg=leg).order_by('-date').first() if leg else None
+            last_trip_day = trip.days.order_by('-date').first()
+            if last_leg_day and last_leg_day.date:
+                target = last_leg_day.date + timedelta(days=1)
+            elif last_trip_day and last_trip_day.date:
+                target = last_trip_day.date + timedelta(days=1)
+            elif trip.start_date:
+                target = trip.start_date
+            else:
+                target = date.today()
+        ripple = bool(request.data.get('ripple', True))
+        title = (request.data.get('title') or '').strip()
         with transaction.atomic():
             days = list(trip.days.order_by('date', 'id'))
             existing_at = next((d for d in days if d.date == target), None)
@@ -934,13 +966,16 @@ class TripStopAttachmentViewSet(TripAccessMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def documents(self, request):
-        """Each uploaded document once (newest first), with its trip, for attaching it elsewhere."""
+        """Each uploaded document once (newest first), optionally scoped to a single trip."""
         qs = (
             self.get_queryset()
             .filter(kind=TripStopAttachment.KIND_DOCUMENT)
             .select_related('stop__trip', 'lodging__trip', 'asset')
             .order_by('-created_at')
         )
+        trip_id = request.query_params.get('trip') or request.query_params.get('trip_id')
+        if trip_id:
+            qs = qs.filter(Q(stop__trip_id=trip_id) | Q(lodging__trip_id=trip_id))
         seen = set()
         out = []
         for item in qs:
@@ -1157,4 +1192,89 @@ class PublicTripView(APIView):
             public_enabled=True,
         )
         return Response(PublicTripSerializer(trip).data)
+
+
+class PlacesSearchView(APIView):
+    """Search Google Places API (New) for adding activities, restaurants, or sights."""
+
+    def get(self, request):
+        from .places import search_places
+
+        q = (request.query_params.get('q') or '').strip()
+        if len(q) < 2:
+            return Response({'results': []})
+        try:
+            limit = int(request.query_params.get('limit') or 8)
+        except ValueError:
+            limit = 8
+        try:
+            results = search_places(q, limit=limit)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response({'results': results})
+
+
+class PlacesPhotoView(APIView):
+    """Proxy Google Places photo bytes so the server API key is never exposed."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from .places import fetch_place_photo
+
+        name = (request.query_params.get('name') or '').strip()
+        try:
+            max_width = int(request.query_params.get('maxWidthPx') or 400)
+        except ValueError:
+            max_width = 400
+        try:
+            data, content_type = fetch_place_photo(name, max_width=max_width)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        resp = HttpResponse(data, content_type=content_type)
+        resp['Cache-Control'] = 'public, max-age=86400'
+        return resp
+
+
+class PlacesReviewsView(APIView):
+    """Fetch Google Places reviews for a single place_id."""
+
+    def get(self, request):
+        from .places import get_place_reviews
+
+        place_id = (request.query_params.get('place_id') or '').strip()
+        if not place_id:
+            return Response({'detail': 'place_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            reviews = get_place_reviews(place_id)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response({'reviews': reviews})
+
+
+class GoogleMapTileView(APIView):
+    """Proxy and cache Google Map Tiles (roadmap + hybrid satellite) server-side."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, layer, z, x, y):
+        from .places import fetch_google_map_tile
+
+        try:
+            data, content_type, hit = fetch_google_map_tile(layer, int(z), int(x), int(y))
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        resp = HttpResponse(data, content_type=content_type)
+        resp['Cache-Control'] = 'public, max-age=604800, immutable'
+        resp['X-Tile-Cache'] = 'HIT' if hit else 'MISS'
+        return resp
+
 

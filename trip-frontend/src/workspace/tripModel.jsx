@@ -117,14 +117,15 @@ export function zoneShortAbbr(tz, dateIso) {
 }
 
 export function resolveTripZones(rawTrip) {
-  const defaultTz = validOrFallback(rawTrip?.default_timezone, localZone());
+  const defaultTz = validOrFallback(rawTrip?.timezone || rawTrip?.default_timezone, localZone());
   const legZone = new Map();
   for (const leg of rawTrip?.legs || []) {
     legZone.set(leg.id, validOrFallback(leg.timezone, defaultTz));
   }
   const dayZone = new Map();
   for (const day of rawTrip?.days || []) {
-    const inherited = (day.leg_id && legZone.get(day.leg_id)) || defaultTz;
+    const legId = day.leg ?? day.leg_id;
+    const inherited = (legId && legZone.get(legId)) || defaultTz;
     dayZone.set(day.id, validOrFallback(day.timezone, inherited));
   }
   return { defaultTz, legZone, dayZone };
@@ -164,7 +165,7 @@ export function zonedDuration(startDate, startTime, startTz, endDate, endTime, e
 export function formatStopTimeSummary(stop, dayDate, effectiveTz) {
   if (!stop?.start_time) return { primary: 'Anytime', crossBadge: '' };
   const startTz = validOrFallback(stop.timezone, validOrFallback(effectiveTz, localZone()));
-  const arrTz = validOrFallback(stop.arrival_timezone, startTz);
+  const arrTz = validOrFallback(stop.arrive_timezone || stop.arrival_timezone, startTz);
   const startStr = formatTime12h(stop.start_time);
 
   if (stop.duration_minutes) {
@@ -189,17 +190,28 @@ export function formatStopTimeSummary(stop, dayDate, effectiveTz) {
 
 export function stopPrimaryDetail(stop) {
   if (!stop) return '';
-  if (stop.stop_type === 'travel') {
-    const parts = [stop.carrier, stop.flight_number, stop.confirmation_code ? `Conf ${stop.confirmation_code}` : ''].filter(Boolean);
+  const kind = stop.kind || stop.stop_type;
+  const extra = (stop.extra && typeof stop.extra === 'object') ? stop.extra : {};
+  const carrier = extra.carrier || stop.carrier || '';
+  const flightNum = extra.flight_number || stop.flight_number || '';
+  const conf = stop.confirmation || stop.confirmation_code || '';
+  const loc = stop.loc || stop.location || '';
+  const arrLoc = stop.arrive_loc || stop.arrival_location || '';
+  if (kind === 'travel') {
+    const route = loc && arrLoc ? `${loc} → ${arrLoc}` : loc || arrLoc;
+    const parts = [route, carrier, flightNum, conf ? `Conf ${conf}` : ''].filter(Boolean);
     if (parts.length) return parts.join(' · ');
-    if (stop.departure_location && stop.arrival_location) return `${stop.departure_location} → ${stop.arrival_location}`;
   }
-  return stop.location || stop.address || stop.venue || stop.confirmation_code || '';
+  return loc || stop.address || stop.venue || conf || '';
 }
 
 export function parseInspectParam(param) {
   if (!param) return null;
   const [rawType, rawId] = String(param).split(':');
+  if (rawType === 'add-idea') {
+    const id = Number(rawId);
+    return { type: 'add-idea', id: Number.isFinite(id) && id > 0 ? id : 0 };
+  }
   const id = Number(rawId);
   if (!rawType || Number.isNaN(id)) return null;
   if (rawType === 'travel' || rawType === 'activity' || rawType === 'event') {
@@ -216,12 +228,61 @@ export function makeInspectParam(type, id, stopType) {
   return `${type}:${id}`;
 }
 
+function normalizeStop(s) {
+  const extra = s.extra && typeof s.extra === 'object' ? s.extra : {};
+  const kind = s.kind || s.stop_type || 'activity';
+  return {
+    ...s,
+    kind,
+    stop_type: kind,
+    travel_mode: s.travel_mode || (kind === 'travel' ? 'flight' : ''),
+    text: s.text ?? s.title ?? '',
+    title: s.text || s.title || 'Untitled',
+    day_id: s.day ?? s.day_id ?? null,
+    leg_id: s.leg ?? s.leg_id ?? null,
+    loc: s.loc ?? s.location ?? '',
+    location: s.loc ?? s.location ?? '',
+    arrive_loc: s.arrive_loc ?? s.arrival_location ?? '',
+    arrival_location: s.arrive_loc ?? s.arrival_location ?? '',
+    arrive_timezone: s.arrive_timezone ?? s.arrival_timezone ?? '',
+    arrival_timezone: s.arrive_timezone ?? s.arrival_timezone ?? '',
+    confirmation: s.confirmation ?? s.confirmation_code ?? '',
+    confirmation_code: s.confirmation ?? s.confirmation_code ?? '',
+    price: s.price ?? s.cost ?? null,
+    cost: s.price ?? s.cost ?? null,
+    description: s.description ?? s.notes ?? '',
+    notes: s.description ?? s.notes ?? '',
+    carrier: extra.carrier || s.carrier || '',
+    flight_number: extra.flight_number || s.flight_number || '',
+    booking_url: extra.booking_url || s.booking_url || '',
+    position: s.sort_order ?? s.position ?? 0,
+  };
+}
+
 export function buildTripViewModel(rawTrip) {
   if (!rawTrip) return null;
   const zones = resolveTripZones(rawTrip);
-  const legs = [...(rawTrip.legs || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  const days = [...(rawTrip.days || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  const lodgings = rawTrip.lodgings || [];
+  const legs = [...(rawTrip.legs || [])]
+    .sort((a, b) => (a.sort_order ?? a.position ?? 0) - (b.sort_order ?? b.position ?? 0))
+    .map((l) => ({
+      ...l,
+      title: l.name || l.title || 'Untitled Leg',
+      destination: l.location || l.destination || '',
+    }));
+  const days = [...(rawTrip.days || [])]
+    .sort((a, b) => (a.sort_order ?? a.position ?? 0) - (b.sort_order ?? b.position ?? 0))
+    .map((d) => ({
+      ...d,
+      leg_id: d.leg ?? d.leg_id ?? null,
+      stops: (d.stops || []).map(normalizeStop),
+    }));
+  const lodgings = (rawTrip.lodgings || []).map((l) => ({
+    ...l,
+    confirmation_code: l.confirmation ?? l.confirmation_code ?? '',
+    booking_url: l.url ?? l.booking_url ?? '',
+    cost: l.price ?? l.cost ?? null,
+    assigned_day_ids: l.assigned_day_ids || [],
+  }));
   const todos = rawTrip.todos || [];
   const commentIndex = buildCommentIndex(rawTrip.comments || []);
 
@@ -254,18 +315,27 @@ export function buildTripViewModel(rawTrip) {
     }
   }
 
-  const ideas = [...(rawTrip.ideas || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const ideas = [...(rawTrip.ideas || [])]
+    .map(normalizeStop)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   const travelCount = allScheduledStops.filter((s) => s.stop_type === 'travel').length;
 
   const documents = [];
   for (const l of lodgings) {
+    const firstAssignedDayId = l.assigned_day_ids?.[0] ?? null;
+    const matchedDay = firstAssignedDayId ? dayById.get(firstAssignedDayId) : null;
+    const matchedLeg = matchedDay?.leg_id ? legById.get(matchedDay.leg_id) : null;
     for (const att of l.attachments || []) {
       documents.push({
         ...att,
         entityType: 'lodging',
         entityId: l.id,
         entityTitle: l.name || 'Lodging',
-        dayDate: l.check_in || '',
+        legId: matchedLeg?.id || null,
+        legTitle: matchedLeg?.title || null,
+        dayId: matchedDay?.id || null,
+        dayDate: matchedDay?.date || '',
+        dayTitle: matchedDay?.title || '',
       });
     }
   }
@@ -277,11 +347,16 @@ export function buildTripViewModel(rawTrip) {
         stopType: s.stop_type,
         entityId: s.id,
         entityTitle: s.title || 'Untitled',
+        legId: s.leg?.id || null,
+        legTitle: s.leg?.title || null,
+        dayId: s.day?.id || null,
         dayDate: s.day?.date || '',
+        dayTitle: s.day?.title || '',
       });
     }
   }
   for (const idea of ideas) {
+    const ideaLeg = idea.leg_id ? legById.get(idea.leg_id) : null;
     for (const att of idea.attachments || []) {
       documents.push({
         ...att,
@@ -289,7 +364,11 @@ export function buildTripViewModel(rawTrip) {
         stopType: idea.stop_type,
         entityId: idea.id,
         entityTitle: `${idea.title || 'Idea'} (Idea)`,
+        legId: ideaLeg?.id || null,
+        legTitle: ideaLeg?.title || null,
+        dayId: null,
         dayDate: '',
+        dayTitle: '',
       });
     }
   }
@@ -297,9 +376,9 @@ export function buildTripViewModel(rawTrip) {
   const lodgingsByDayId = new Map();
   for (const day of days) {
     const matching = lodgings.filter((l) => {
-      if (!l.check_in || !day.date) return false;
-      const end = l.check_out || l.check_in;
-      return day.date >= l.check_in && day.date < end;
+      if (Array.isArray(l.assigned_day_ids) && l.assigned_day_ids.includes(day.id)) return true;
+      if (day.lodging && day.lodging.id === l.id) return true;
+      return false;
     });
     lodgingsByDayId.set(day.id, matching);
   }
@@ -316,9 +395,34 @@ export function buildTripViewModel(rawTrip) {
   }
   const lodgingById = new Map(lodgings.map((l) => [l.id, l]));
 
+  // Detect whether the entire trip operates in at most one timezone
+  const distinctTimezones = new Set();
+  const addTz = (tz) => {
+    const clean = (tz || '').trim();
+    if (clean && isValidZone(clean)) distinctTimezones.add(clean);
+  };
+  addTz(rawTrip.timezone || rawTrip.default_timezone);
+  for (const l of legs) addTz(l.timezone);
+  for (const d of days) addTz(d.timezone);
+  for (const s of allScheduledStops) {
+    addTz(s.timezone);
+    addTz(s.arrive_timezone);
+  }
+  for (const idea of ideas) {
+    addTz(idea.timezone);
+    addTz(idea.arrive_timezone);
+  }
+  if (distinctTimezones.size === 0 && zones.defaultTz) {
+    distinctTimezones.add(zones.defaultTz);
+  }
+  const tripTimezones = [...distinctTimezones];
+  const isSingleTimezone = tripTimezones.length <= 1;
+
   return {
     raw: rawTrip,
     zones,
+    tripTimezones,
+    isSingleTimezone,
     legs,
     days,
     legById,
@@ -335,7 +439,9 @@ export function buildTripViewModel(rawTrip) {
     stopById,
     lodgingById,
     travelCount,
-    canEdit: rawTrip.my_role !== 'viewer',
+    isOwner: rawTrip.my_role === 'owner',
+    canEdit: rawTrip.my_role === 'owner' || rawTrip.my_role === 'editor',
+    canComment: rawTrip.my_role === 'owner' || rawTrip.my_role === 'editor' || rawTrip.my_role === 'viewer',
   };
 }
 
@@ -405,7 +511,7 @@ export function TimeZoneField({
             blurTimer.current = setTimeout(() => setOpen(false), 150);
           }}
           onChange={(e) => setQuery(e.target.value)}
-          className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none disabled:opacity-60"
+          className="min-w-0 w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none disabled:opacity-60"
         />
         {!disabled && allowInherit && validVal && (
           <button

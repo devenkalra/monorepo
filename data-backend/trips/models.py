@@ -121,6 +121,9 @@ class TripLodging(models.Model):
     notes = models.TextField(blank=True, default='')
     check_in_time = models.TimeField(null=True, blank=True)
     check_out_time = models.TimeField(null=True, blank=True)
+    lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    geocoded_address = models.CharField(max_length=500, blank=True, default='')
 
     class Meta:
         ordering = ['name', 'id']
@@ -147,6 +150,9 @@ class TripLeg(models.Model):
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name='legs')
     name = models.CharField(max_length=160)
     location = models.CharField(max_length=255, blank=True, default='')
+    lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    geocoded_location = models.CharField(max_length=255, blank=True, default='')
     timezone = models.CharField(
         max_length=64, blank=True, default='',
         help_text='Optional default time zone for this leg.',
@@ -257,6 +263,12 @@ class TripStop(models.Model):
     description = models.TextField(blank=True, default='')
     loc = models.CharField(max_length=255, blank=True, default='')
     arrive_loc = models.CharField(max_length=255, blank=True, default='')
+    lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    geocoded_loc = models.CharField(max_length=255, blank=True, default='')
+    arrive_lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    arrive_lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    geocoded_arrive_loc = models.CharField(max_length=255, blank=True, default='')
     cat = models.CharField(max_length=64, blank=True, default='')
     price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     currency = models.CharField(
@@ -623,4 +635,19 @@ class TripComment(models.Model):
 
     def __str__(self):
         return f'Comment #{self.pk} on trip {self.trip_id}: {self.body[:50]}'
+
+
+class GeocodeCache(models.Model):
+    """Global cache of normalized address strings -> coordinates to avoid repeat geocoding calls."""
+
+    query_key = models.CharField(max_length=512, unique=True)
+    lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    not_found = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        if self.not_found:
+            return f'{self.query_key[:60]} (not found)'
+        return f'{self.query_key[:60]} ({self.lat}, {self.lng})'
 

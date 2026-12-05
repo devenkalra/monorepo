@@ -10,6 +10,9 @@ const APPS = [
   { id: 'vacation', label: 'Vacation', href: '/app/vacation/' },
   { id: 'trips', label: 'Trips', href: '/app/trips/' },
   { id: 'productions', label: 'Productions', href: '/app/productions/' },
+  { id: 'timeline', label: 'Timeline', href: '/app/timeline/' },
+  { id: 'flightstudio', label: 'FlightStudio', href: '/app/flightstudio/' },
+  { id: 'worldinfo', label: 'WorldInfo', href: '/app/worldinfo/' },
 ];
 
 export default function AppsMenu({ current }) {

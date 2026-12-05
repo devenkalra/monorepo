@@ -1,37 +1,59 @@
-# Trips App — UI Architecture & Workflow Contract
+# Trips App — Narrow-First Single-Canvas Architecture (`trip-frontend/UI_ARCHITECTURE.md`)
 
-## 1. Tech & Styling Constraints
-- **Stack:** React 19, React Router v7 (`react-router-dom`), Vite 7, Tailwind CSS v4.
-- **Styling Rule:** Use Tailwind CSS v4 utilities and CSS-first `@theme` semantic tokens in `src/index.css` exclusively. **Do NOT import or extend `mockup/mockup.css`.**
-- **Theme Tokens (`src/index.css`):** Define `@theme` variables (`--color-surface`, `--color-surface-subtle`, `--color-ink`, `--color-ink-muted`, `--color-accent`, `--color-border`) and avoid arbitrary hex codes in JSX.
-- **No Nested Cards:** Never place a bordered/shadowed card inside another card. Separate `Trip → Leg → Day → Item` using whitespace, subtle background shifts (`bg-surface-subtle`), and `1px` dividers (`border-border`).
+## 1. Core Design Philosophy (Mindtrip-Inspired)
+- **Narrow-First Single Column:** Design for a `390px`–`768px` centered single-column canvas (`max-w-3xl mx-auto w-full`). On wide screens, keep the same clean centered stream with generous breathing room—**never** split into persistent multi-column rails or permanent side-by-side drawers.
+- **One Surface at a Time:** The user views **only one primary lens** at a time (`Itinerary`, `Calendar`, `Table`, `Ideas`, `Media & Docs`, `Report`).
+- **Overlaid Editing & Details:** All creation, editing, comments, and file uploads happen inside a **slide-over bottom/right sheet** (`?inspect=<type>:<id>` or `?create=<type>`). Closing the sheet returns the user to the exact scroll position of the active canvas.
+- **Tailwind v4 Only:** Use Tailwind CSS v4 utilities and `@theme` semantic tokens in `src/index.css` exclusively. Remove all imports and usages of `mockup/mockup.css`.
 
-## 2. Routing & 4-Zone Application Shell
-Use React Router v7 nested routes so the shell persists across view switches without losing selection state:
-- `/trips` — Trip List & `.zip` Import entry screen
-- `/trips/:tripId` — Persistent `<TripWorkspaceLayout />` with default redirect to `itinerary`:
-  - `/trips/:tripId/itinerary` (Guided Hierarchy: Trip → Legs → Days → Travel / Stops / Activities)
-  - `/trips/:tripId/table` (Flat Master Schedule Table with Leg/Type filters)
-  - `/trips/:tripId/calendar` (Time-blocked Multi-Day Calendar Grid)
-  - `/trips/:tripId/documents` (Global Documents & Media Rollup across all entities)
-  - `/trips/:tripId/report` (Multi-level Summary Report rendered via `react-markdown` + `remark-gfm`)
-- Right Inspector & Ideas Tray state lives in URL search params (`?inspect=travel:42` and `?ideas=open`) so browser Back/Forward and deep links work cleanly.
+---
 
-### Fixed Screen Zones inside `<TripWorkspaceLayout />`
-1. **Top Bar (`h-14`):** Trip Title, Date Range badge, Primary Lens Tabs (`Itinerary`, `Table`, `Calendar`, `Documents`, `Report`), `Ideas` toggle button, `Share` button, and `Export .zip` action.
-2. **Left Outline Rail (`w-64`, collapsible):** Hierarchical jump-tree (`Trip Overview → Legs → Days`). Clicking scrolls/filters the Main Canvas; clicking the inspect icon opens that `Trip`, `Leg`, or `Day` in the Right Inspector.
-3. **Main Center Canvas (`flex-1 overflow-y-auto`):** Renders only the active `<Outlet />` lens.
-4. **Right Contextual Inspector (`w-96` slide-over, open only when `?inspect=` is set):** Single universal drawer for `Trip`, `Leg`, `Day`, `Travel`, `Stop`, and `Activity`.
+## 2. Routing & Navigation Shell (`<TripSingleCanvasLayout />`)
+Use React Router v7 nested routes under `/trips/:tripId`:
+- `/trips` — Clean single-column Trip List + `.zip` Import button
+- `/trips/:tripId` — Persistent `<TripSingleCanvasLayout />` (defaults to `itinerary`):
+  - `/trips/:tripId/itinerary` — Hero Trip Header + Sticky Leg/Day Jump Pills + Vertical Day-by-Day Stream
+  - `/trips/:tripId/ideas` — Dedicated Ideas & Saved Places Board (with one-tap **"Add to Day…"**)
+  - `/trips/:tripId/calendar` — Focused 1-Day / 3-Day Agenda Strip (7-day grid only when explicitly toggled on `lg+`)
+  - `/trips/:tripId/table` — Compact Scannable Schedule List (horizontal scroll contained inside table wrapper)
+  - `/trips/:tripId/media` — Unified Photos & Documents Gallery grouped by `Leg → Day`
+  - `/trips/:tripId/report` — Clean Markdown Summary Report (`react-markdown` + `remark-gfm`) with depth selector
 
-## 3. Universal Right Inspector (`<EntityInspector />`)
-Every entity uses this exact 3-tab structure:
-- **Tab 1 — `Details`:** Editable fields tailored to entity type. For `Travel`, use `@bldrdojo/timezones` + `city-timezones` for departure/arrival city timezone pickers and show computed cross-timezone duration read-only.
-- **Tab 2 — `Comments`:** Chronological thread + comment composer wired to DRF comments endpoint.
-- **Tab 3 — `Files & Images`:** Upload dropzone + attachment list/gallery for that entity.
+### Shell Chrome (Minimal & Thumb-Friendly)
+1. **Compact Sticky Top Bar (`h-14`):**
+   - Left: `← Trips` back link + truncated Trip Title (tapping opens `?inspect=trip:<id>`).
+   - Right: `Share` button + `⋯` Overflow Menu (`Export .zip`, `Trip Settings`, `Delete`).
+2. **Primary View Switcher (Sticky Pill Bar / Bottom Nav on Mobile):**
+   - Single-row scrollable pill tabs: `Itinerary` | `Ideas` | `Calendar` | `Table` | `Media & Docs` | `Report`.
+   - Active tab has high-contrast pill styling; zero secondary toolbars stacked underneath.
+3. **Contextual Leg / Day Scrubber (Inside `Itinerary` only):**
+   - A clean sticky horizontal pill strip (`All Legs` · `Leg 1: Bangkok` · `Leg 2: Chiang Mai` · `+ Leg`) that smoothly scrolls to or filters that Leg/Day without needing a left sidebar.
 
-## 4. Key Workflow & Density Rules
-- **Progressive Setup Banner:** If a trip has 0 Legs or 0 Travel items, show a dismissible 4-step progress strip at the top of `Itinerary` (`1. Trip Dates → 2. Add Legs → 3. Flights & Stays → 4. Daily Activities`).
-- **Max 3 Data Points per Row:** In `Itinerary`, `Table`, and `Calendar`, each item displays only: **(1)** Local Time / Cross-TZ arrival badge, **(2)** Type icon + Title, and **(3)** Primary detail (airline/hotel/location) + subtle attachment/comment counters (`💬 2` `📎 1`). All other fields stay in `<EntityInspector />`.
-- **Ideas Scratchpad (`?ideas=open`):** Renders as a split-pane drawer next to the Main Canvas (not a full-page route) so users can collect ideas and click **"Move to Day…"** while viewing their itinerary.
-- **Cascade Edits:** When changing Trip start/end dates or Leg/Day reordering triggers backend cascade shifts, display a non-blocking banner summarizing affected days.
-- **Read-Only Permissions:** When the user's trip permission is `view` (or accessed via public share link), hide all `+ Add`, reorder drag handles, and delete buttons rather than showing disabled inputs.
+---
+
+## 3. Clean Card & Row Visual Hierarchy
+- **No Nested Cards:** Never put cards inside cards.
+- **Trip & Leg Headers:** Editorial typography—large Trip Title, date range + duration pill, and subtle Leg dividers (`border-t border-border pt-6`) with Leg title, date span, and an `Edit` / `•••` trigger.
+- **Day Sections:** Clean sticky Day subheader (`Day 1 · Sat, Jan 9`) with a quiet `+ Add` pill on the right (hidden in read-only `view` mode).
+- **Item Rows (`Travel`, `Stop`, `Activity`):**
+  - Single-line or two-line compact rows (`min-h-12`) separated by hairlines (`divide-y divide-border`):
+    - **Leading:** Time / Cross-TZ arrival badge (`09:30` / `+1d`) + Type icon.
+    - **Center:** Bold Title + 1-line subtitle (route, hotel name, or neighborhood).
+    - **Trailing:** Subtle badge counts (`💬 2`, `📎 1`) + chevron `›`.
+  - Tapping anywhere on a row opens `?inspect=<type>:<id>`.
+
+---
+
+## 4. Overlaid Inspector & Creation Sheets
+All overlays render as a **centered/bottom sheet on mobile (`fixed inset-x-0 bottom-0 top-12 rounded-t-2xl`)** and a **clean floating right overlay panel (`sm:inset-y-4 sm:right-4 sm:left-auto sm:w-[440px] sm:rounded-2xl`)** over a dimmed backdrop (`bg-black/30`), never squeezing the underlying canvas:
+- **`<EntityInspector />` (`?inspect=<type>:<id>`):**
+  - Sticky sheet header with Entity Type badge, Title, `Move Up / Down` buttons, and `✕ Close`.
+  - 3 clean segmented tabs: **`Details`** (form fields + `@bldrdojo/timezones` city pickers), **`Comments`** (thread + input), and **`Media & Docs`** (photos/files for that item).
+- **`<QuickAddSheet />` (`?addToDay=<dayId>` or `?addLeg=1`):**
+  - Lightweight sheet to add a `Leg`, `Travel`, `Stay/Stop`, `Activity`, or pull an item directly from the `Ideas` list into that Day.
+
+---
+
+## 5. Permission & Cascade Rules
+- **Read-Only (`view` / public share link):** Hide all `+ Add`, `+ Leg`, `Move Up/Down`, and `Delete` controls cleanly.
+- **Cascade Edits:** When editing Trip dates or Leg duration shifts downstream days, show a concise dismissible toast at the bottom of the screen summarizing the shift.
