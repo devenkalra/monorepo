@@ -36,6 +36,11 @@ DEBUG = os.environ.get('DJANGO_DEBUG', 'True') == 'True'
 
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',') if os.environ.get('DJANGO_ALLOWED_HOSTS') else ['localhost', '192.168.4.200', '127.0.0.1']
 
+# Trust X-Forwarded-Proto / Host from nginx so request.is_secure() and
+# django-allauth OAuth redirect_uri use https:// behind TLS-terminating proxies.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+USE_X_FORWARDED_HOST = True
+
 # CSRF trusted origins for production
 csrf_origins_env = os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', '')
 if csrf_origins_env:
@@ -459,7 +464,7 @@ SOCIALACCOUNT_PROVIDERS = {
 GOOGLE_OAUTH_CALLBACK_URL = os.environ.get(
     'GOOGLE_OAUTH_CALLBACK_URL',
     'http://localhost:5174/auth/google/callback'  # Development default
-)
+).strip()
 
 # dj-rest-auth Configuration
 REST_AUTH = {

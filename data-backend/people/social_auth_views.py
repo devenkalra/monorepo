@@ -47,6 +47,7 @@ def google_login_redirect(request):
         "url": "https://accounts.google.com/o/oauth2/v2/auth?..."
     }
     """
+    from urllib.parse import urlencode
     from allauth.socialaccount.providers.google.provider import GoogleProvider
     from allauth.socialaccount.models import SocialApp
     
@@ -54,19 +55,19 @@ def google_login_redirect(request):
         # Get Google OAuth app credentials
         social_app = SocialApp.objects.get(provider=GoogleProvider.id)
         
-        # Build OAuth URL using configured callback URL
-        redirect_uri = settings.GOOGLE_OAUTH_CALLBACK_URL
+        # Build OAuth URL using configured callback URL (properly URL-encoded)
+        redirect_uri = (settings.GOOGLE_OAUTH_CALLBACK_URL or '').strip()
         scope = "openid profile email"
         
-        auth_url = (
-            f"https://accounts.google.com/o/oauth2/v2/auth?"
-            f"client_id={social_app.client_id}&"
-            f"redirect_uri={redirect_uri}&"
-            f"scope={scope}&"
-            f"response_type=code&"
-            f"access_type=offline&"
-            f"prompt=consent"
-        )
+        params = urlencode({
+            "client_id": social_app.client_id,
+            "redirect_uri": redirect_uri,
+            "scope": scope,
+            "response_type": "code",
+            "access_type": "offline",
+            "prompt": "consent",
+        })
+        auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
         
         return Response({
             "url": auth_url,
