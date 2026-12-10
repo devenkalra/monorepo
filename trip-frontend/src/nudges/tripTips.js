@@ -157,29 +157,27 @@ export async function createSampleTrip(api) {
   const full = await api.json(`/api/trips/trips/${trip.id}/`);
   const days = [...(full.days || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
-  // Create 2 Legs: Tokyo (Days 1-3) and Kyoto (Days 4-6)
-  const [tokyoLeg, kyotoLeg] = await Promise.all([
-    api.json('/api/trips/legs/', {
-      method: 'POST',
-      body: JSON.stringify({
-        trip_id: trip.id,
-        name: 'Tokyo',
-        location: 'Tokyo, Japan',
-        timezone: 'Asia/Tokyo',
-        notes: 'Modern neighborhoods, temples, markets, and late-night food alleys.',
-      }),
+  // Create 2 Legs in order: Tokyo (Days 1-3) and Kyoto (Days 4-6)
+  const tokyoLeg = await api.json('/api/trips/legs/', {
+    method: 'POST',
+    body: JSON.stringify({
+      trip_id: trip.id,
+      name: 'Tokyo',
+      location: 'Tokyo, Japan',
+      timezone: 'Asia/Tokyo',
+      notes: 'Modern neighborhoods, temples, markets, and late-night food alleys.',
     }),
-    api.json('/api/trips/legs/', {
-      method: 'POST',
-      body: JSON.stringify({
-        trip_id: trip.id,
-        name: 'Kyoto',
-        location: 'Kyoto, Japan',
-        timezone: 'Asia/Tokyo',
-        notes: 'Historic temples, bamboo groves, tea houses, and Gion evening walks.',
-      }),
+  });
+  const kyotoLeg = await api.json('/api/trips/legs/', {
+    method: 'POST',
+    body: JSON.stringify({
+      trip_id: trip.id,
+      name: 'Kyoto',
+      location: 'Kyoto, Japan',
+      timezone: 'Asia/Tokyo',
+      notes: 'Historic temples, bamboo groves, tea houses, and Gion evening walks.',
     }),
-  ]);
+  });
 
   const dayPlans = [
     { leg: tokyoLeg, title: 'Arrival & Shibuya' },
@@ -190,17 +188,17 @@ export async function createSampleTrip(api) {
     { leg: kyotoLeg, title: 'Fushimi Inari & Departure' },
   ];
 
-  await Promise.all(
-    days.map((day, idx) =>
-      api.json(`/api/trips/days/${day.id}/`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          leg_id: dayPlans[idx]?.leg?.id || null,
-          title: dayPlans[idx]?.title || `Day ${idx + 1}`,
-        }),
+  // Assign days sequentially in date order so each leg's days stay contiguous at every step
+  for (let idx = 0; idx < days.length; idx += 1) {
+    const day = days[idx];
+    await api.json(`/api/trips/days/${day.id}/`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        leg_id: dayPlans[idx]?.leg?.id || null,
+        title: dayPlans[idx]?.title || `Day ${idx + 1}`,
       }),
-    ),
-  );
+    });
+  }
 
   // Add overnight stays for each leg
   const stayCreates = [];
