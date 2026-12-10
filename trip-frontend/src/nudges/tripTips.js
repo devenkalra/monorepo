@@ -129,24 +129,24 @@ function addIsoDays(baseDate, offset) {
 }
 
 /**
- * Creates a rich, annotated 3-day sample trip via the live Trips API so
- * first-time users can explore Legs → Days → Stops, Stays, Calendar & Report.
+ * Creates a rich, annotated 2-leg, 6-day sample trip via the live Trips API so
+ * first-time users can explore Legs → Days → Stops, Food, Travel, Stays, Ideas,
+ * Calendar, Table, Map & Report right away.
  */
 export async function createSampleTrip(api) {
   const start = new Date();
   start.setDate(start.getDate() + 14);
   const d1 = addIsoDays(start, 0);
-  const d2 = addIsoDays(start, 1);
-  const d3 = addIsoDays(start, 2);
+  const d6 = addIsoDays(start, 5);
 
   const trip = await api.json('/api/trips/trips/', {
     method: 'POST',
     body: JSON.stringify({
-      title: 'Weekend in Kyoto (Sample)',
+      title: 'Japan Highlights: Tokyo & Kyoto (Sample)',
       description:
-        'A sample 3-day itinerary to explore Trips. Try clicking Map in the top bar, switching to Calendar or Table, or exporting a PDF from Report.',
+        'A sample 2-leg, 6-day itinerary to explore Trips. Try opening Map, switching to Calendar or Table, editing inline, or exporting a PDF from Report.',
       start_date: d1,
-      end_date: d3,
+      end_date: d6,
       timezone: 'Asia/Tokyo',
       generate_days: true,
     }),
@@ -154,116 +154,311 @@ export async function createSampleTrip(api) {
 
   if (!trip?.id) return trip;
 
-  // Fetch the created trip to get generated day IDs
   const full = await api.json(`/api/trips/trips/${trip.id}/`);
   const days = [...(full.days || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
-  // Create one Leg and assign all 3 days
-  const leg = await api.json('/api/trips/legs/', {
-    method: 'POST',
-    body: JSON.stringify({
-      trip: trip.id,
-      name: 'Kyoto Historic District',
-      location: 'Kyoto, Japan',
-      timezone: 'Asia/Tokyo',
-      notes: 'Base near Gion for easy morning walks to temples and evening dining.',
-    }),
-  });
-
-  const dayTitles = [
-    'Arrival & Gion Evening Walk',
-    'Temples, Bamboo Grove & Tea',
-    'Nishiki Market & Departure',
-  ];
-
-  for (let i = 0; i < days.length; i += 1) {
-    await api.json(`/api/trips/days/${days[i].id}/`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        leg: leg?.id || null,
-        title: dayTitles[i] || `Day ${i + 1}`,
-      }),
-    });
-  }
-
-  // Add an overnight stay covering Nights 1 & 2
-  if (days.length >= 2) {
-    await api.json('/api/trips/lodgings/', {
+  // Create 2 Legs: Tokyo (Days 1-3) and Kyoto (Days 4-6)
+  const [tokyoLeg, kyotoLeg] = await Promise.all([
+    api.json('/api/trips/legs/', {
       method: 'POST',
       body: JSON.stringify({
-        trip: trip.id,
-        name: 'Hotel The Mitsui Kyoto',
-        address: '284 Nijoaburanokoji-cho, Nakagyo Ward, Kyoto',
-        confirmation: 'KYOTO-4821',
-        booking_status: 'confirmed',
-        price: 680,
-        currency: 'USD',
-        notes: 'Check-in 3:00 PM. Onsen access included.',
-        assigned_day_ids: [days[0].id, days[1].id],
+        trip_id: trip.id,
+        name: 'Tokyo',
+        location: 'Tokyo, Japan',
+        timezone: 'Asia/Tokyo',
+        notes: 'Modern neighborhoods, temples, markets, and late-night food alleys.',
       }),
-    });
-  }
+    }),
+    api.json('/api/trips/legs/', {
+      method: 'POST',
+      body: JSON.stringify({
+        trip_id: trip.id,
+        name: 'Kyoto',
+        location: 'Kyoto, Japan',
+        timezone: 'Asia/Tokyo',
+        notes: 'Historic temples, bamboo groves, tea houses, and Gion evening walks.',
+      }),
+    }),
+  ]);
 
-  // Seed sample stops across the 3 days
+  const dayPlans = [
+    { leg: tokyoLeg, title: 'Arrival & Shibuya' },
+    { leg: tokyoLeg, title: 'Asakusa, Tsukiji & teamLab' },
+    { leg: tokyoLeg, title: 'Meiji Shrine & Shinjuku' },
+    { leg: kyotoLeg, title: 'Shinkansen to Kyoto & Gion' },
+    { leg: kyotoLeg, title: 'Arashiyama & Golden Pavilion' },
+    { leg: kyotoLeg, title: 'Fushimi Inari & Departure' },
+  ];
+
+  await Promise.all(
+    days.map((day, idx) =>
+      api.json(`/api/trips/days/${day.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          leg_id: dayPlans[idx]?.leg?.id || null,
+          title: dayPlans[idx]?.title || `Day ${idx + 1}`,
+        }),
+      }),
+    ),
+  );
+
+  // Add overnight stays for each leg
+  const stayCreates = [];
+  if (days.length >= 3) {
+    stayCreates.push(
+      api.json('/api/trips/lodgings/', {
+        method: 'POST',
+        body: JSON.stringify({
+          trip_id: trip.id,
+          name: 'Park Hotel Tokyo',
+          address: '1-7-1 Higashi-Shimbashi, Minato-ku, Tokyo',
+          confirmation: 'TYO-7410',
+          check_in_time: '15:00',
+          check_out_time: '11:00',
+          price: 720,
+          currency: 'USD',
+          notes: 'High-floor Tokyo Tower view rooms. Direct access to Shiodome Station.',
+          day_ids: [days[0].id, days[1].id, days[2].id],
+        }),
+      }),
+    );
+  }
+  if (days.length >= 5) {
+    stayCreates.push(
+      api.json('/api/trips/lodgings/', {
+        method: 'POST',
+        body: JSON.stringify({
+          trip_id: trip.id,
+          name: 'Hotel The Mitsui Kyoto',
+          address: '284 Nijoaburanokoji-cho, Nakagyo Ward, Kyoto',
+          confirmation: 'KYO-4821',
+          check_in_time: '15:00',
+          check_out_time: '12:00',
+          price: 680,
+          currency: 'USD',
+          notes: 'Thermal spring onsen access included.',
+          day_ids: [days[3].id, days[4].id],
+        }),
+      }),
+    );
+  }
+  await Promise.all(stayCreates);
+
+  // Seed sample stops across all 6 days + 2 Ideas
   const sampleStops = [
     days[0] && {
-      day: days[0].id,
+      trip_id: trip.id,
+      day_id: days[0].id,
+      kind: 'travel',
+      travel_mode: 'flight',
+      text: 'Arrive at Tokyo Haneda Airport (HND)',
+      start_time: '14:30',
+      duration_minutes: 60,
+      loc: 'Haneda Airport Terminal 3',
+      arrive_loc: 'Park Hotel Tokyo',
+      confirmation: 'NH-107',
+      price: 980,
+      currency: 'USD',
+      description: 'Pick up IC Suica card and pocket Wi-Fi at arrivals.',
+    },
+    days[0] && {
+      trip_id: trip.id,
+      day_id: days[0].id,
+      kind: 'activity',
+      text: 'Shibuya Crossing & Shibuya Sky Sunset',
+      start_time: '17:30',
+      duration_minutes: 90,
+      loc: 'Shibuya Scramble Square, Tokyo',
+      price: 20,
+      currency: 'USD',
+    },
+    days[0] && {
+      trip_id: trip.id,
+      day_id: days[0].id,
+      kind: 'food',
+      text: 'Late-night Ramen in Shibuya',
+      start_time: '19:30',
+      duration_minutes: 60,
+      loc: 'Shibuya Center-Gai, Tokyo',
+      price: 18,
+      currency: 'USD',
+    },
+    days[1] && {
+      trip_id: trip.id,
+      day_id: days[1].id,
+      kind: 'activity',
+      text: 'Senso-ji Temple & Nakamise Street',
+      start_time: '09:00',
+      duration_minutes: 120,
+      loc: '2-3-1 Asakusa, Taito-ku, Tokyo',
+    },
+    days[1] && {
+      trip_id: trip.id,
+      day_id: days[1].id,
+      kind: 'food',
+      text: 'Tsukiji Outer Market Sushi & Street Food',
+      start_time: '12:00',
+      duration_minutes: 90,
+      loc: 'Tsukiji Outer Market, Chuo-ku, Tokyo',
+      price: 45,
+      currency: 'USD',
+    },
+    days[1] && {
+      trip_id: trip.id,
+      day_id: days[1].id,
+      kind: 'event',
+      text: 'teamLab Planets Immersive Art Museum',
+      start_time: '15:30',
+      duration_minutes: 90,
+      loc: 'Toyosu, Koto-ku, Tokyo',
+      confirmation: 'TLP-2219',
+      price: 35,
+      currency: 'USD',
+    },
+    days[2] && {
+      trip_id: trip.id,
+      day_id: days[2].id,
+      kind: 'activity',
+      text: 'Meiji Jingu Shrine & Harajuku Walk',
+      start_time: '09:30',
+      duration_minutes: 150,
+      loc: '1-1 Yoyogikamizonocho, Shibuya, Tokyo',
+    },
+    days[2] && {
+      trip_id: trip.id,
+      day_id: days[2].id,
+      kind: 'food',
+      text: 'Yakitori Dinner at Omoide Yokocho',
+      start_time: '18:30',
+      duration_minutes: 90,
+      loc: 'Shinjuku West Exit, Tokyo',
+      price: 55,
+      currency: 'USD',
+    },
+    days[3] && {
+      trip_id: trip.id,
+      day_id: days[3].id,
       kind: 'travel',
       travel_mode: 'train',
       text: 'Shinkansen Nozomi to Kyoto Station',
-      start_time: '13:30',
+      start_time: '10:30',
       duration_minutes: 135,
       loc: 'Tokyo Station',
       arrive_loc: 'Kyoto Station',
       confirmation: 'JR-9042',
-      booking_status: 'confirmed',
       price: 95,
       currency: 'USD',
       description: 'Reserve right-side window seats (E) for Mt. Fuji views.',
     },
-    days[0] && {
-      day: days[0].id,
+    days[3] && {
+      trip_id: trip.id,
+      day_id: days[3].id,
       kind: 'activity',
       text: 'Evening stroll through Hanamikoji & Pontocho Alley',
-      start_time: '18:00',
+      start_time: '17:30',
+      duration_minutes: 90,
+      loc: 'Gion, Higashiyama Ward, Kyoto',
+    },
+    days[3] && {
+      trip_id: trip.id,
+      day_id: days[3].id,
+      kind: 'food',
+      text: 'Kaiseki Dinner in Gion',
+      start_time: '19:30',
       duration_minutes: 120,
       loc: 'Gion, Kyoto',
-      description: 'Tip: Click this item to attach photos, maps, or restaurant notes.',
-    },
-    days[1] && {
-      day: days[1].id,
-      kind: 'activity',
-      text: 'Fushimi Inari Taisha (early morning hike)',
-      start_time: '07:30',
-      duration_minutes: 150,
-      loc: '68 Fukakusa Yabunouchicho, Fushimi Ward, Kyoto',
-      description: 'Arrive before 8 AM to beat the crowds along the torii gates.',
-    },
-    days[1] && {
-      day: days[1].id,
-      kind: 'activity',
-      text: 'Arashiyama Bamboo Grove & Tenryu-ji Garden',
-      start_time: '13:00',
-      duration_minutes: 180,
-      loc: 'Arashiyama, Ukyo Ward, Kyoto',
-      price: 12,
+      price: 140,
       currency: 'USD',
     },
-    days[2] && {
-      day: days[2].id,
+    days[4] && {
+      trip_id: trip.id,
+      day_id: days[4].id,
       kind: 'activity',
-      text: 'Nishiki Market Tasting Walk',
-      start_time: '10:00',
+      text: 'Arashiyama Bamboo Grove & Tenryu-ji Temple',
+      start_time: '08:30',
+      duration_minutes: 150,
+      loc: 'Sagaogurayama, Ukyo Ward, Kyoto',
+      description: 'Arrive before 9 AM for quiet paths and soft morning light.',
+    },
+    days[4] && {
+      trip_id: trip.id,
+      day_id: days[4].id,
+      kind: 'activity',
+      text: 'Kinkaku-ji (Golden Pavilion)',
+      start_time: '13:30',
       duration_minutes: 90,
-      loc: 'Nishikikoji-dori, Nakagyo Ward, Kyoto',
-      description: 'Try matcha soft serve, yuba, and freshly grilled skewers.',
+      loc: '1 Kinkakujicho, Kita Ward, Kyoto',
+      price: 5,
+      currency: 'USD',
+    },
+    days[4] && {
+      trip_id: trip.id,
+      day_id: days[4].id,
+      kind: 'food',
+      text: 'Matcha & Wagashi Afternoon Tea',
+      start_time: '16:00',
+      duration_minutes: 60,
+      loc: 'Higashiyama, Kyoto',
+      price: 22,
+      currency: 'USD',
+    },
+    days[5] && {
+      trip_id: trip.id,
+      day_id: days[5].id,
+      kind: 'activity',
+      text: 'Fushimi Inari Taisha Sunrise Hike',
+      start_time: '08:00',
+      duration_minutes: 120,
+      loc: '68 Fukakusa Yabunouchicho, Fushimi Ward, Kyoto',
+    },
+    days[5] && {
+      trip_id: trip.id,
+      day_id: days[5].id,
+      kind: 'food',
+      text: 'Nishiki Market Tasting Lunch',
+      start_time: '11:30',
+      duration_minutes: 90,
+      loc: 'Nishiki Market, Nakagyo Ward, Kyoto',
+      price: 35,
+      currency: 'USD',
+    },
+    days[5] && {
+      trip_id: trip.id,
+      day_id: days[5].id,
+      kind: 'travel',
+      travel_mode: 'train',
+      text: 'Haruka Express to Kansai International Airport (KIX)',
+      start_time: '14:30',
+      duration_minutes: 75,
+      loc: 'Kyoto Station',
+      arrive_loc: 'Kansai International Airport',
+      price: 25,
+      currency: 'USD',
+    },
+    {
+      trip_id: trip.id,
+      day_id: null,
+      leg_id: tokyoLeg?.id || null,
+      kind: 'activity',
+      text: 'Ghibli Museum (Mitaka)',
+      loc: '1-1-83 Shimorenjaku, Mitaka, Tokyo',
+      description: 'Tickets release on the 10th of the prior month.',
+    },
+    {
+      trip_id: trip.id,
+      day_id: null,
+      leg_id: kyotoLeg?.id || null,
+      kind: 'activity',
+      text: 'Nara Deer Park & Todai-ji Day Trip',
+      loc: 'Nara Park, Nara',
+      description: '45 minutes from Kyoto Station via Kintetsu or JR line.',
     },
   ].filter(Boolean);
 
   for (const s of sampleStops) {
     await api.json('/api/trips/stops/', {
       method: 'POST',
-      body: JSON.stringify({ trip: trip.id, ...s }),
+      body: JSON.stringify(s),
     });
   }
 

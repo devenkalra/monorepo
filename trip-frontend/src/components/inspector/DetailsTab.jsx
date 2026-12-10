@@ -156,6 +156,10 @@ function diffDaysIso(aIso, bIso) {
 }
 
 function TripDetailsForm({ vm, trip, canEdit, onReload, onClose, onCascadeMessage, onDeletedTrip }) {
+  const isOwner = vm?.isOwner ?? (!trip.my_role || trip.my_role === 'owner');
+  const ownerName = trip.owner_label || 'Trip owner';
+  const roleLabel = trip.my_role === 'editor' ? 'Editor' : trip.my_role === 'viewer' ? 'Viewer' : '';
+
   const [title, setTitle] = useState(trip.title || '');
   const [startDate, setStartDate] = useState(trip.start_date || '');
   const [endDate, setEndDate] = useState(trip.end_date || '');
@@ -246,13 +250,68 @@ function TripDetailsForm({ vm, trip, canEdit, onReload, onClose, onCascadeMessag
     };
   }, [startDate, endDate, trip.start_date, trip.end_date, vm?.days, vm?.lodgings]);
 
+  const handleUnlink = async () => {
+    if (
+      !window.confirm(
+        `Unlink "${trip.title}"? This will remove the trip from your list until you are re-invited.`,
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await api.json(`/api/trips/trips/${trip.id}/leave/`, { method: 'POST' });
+      onDeletedTrip?.();
+    } catch (err) {
+      setError(err.message);
+      setSaving(false);
+    }
+  };
+
   if (!canEdit) {
     return (
-      <div className="space-y-3">
+      <div className="space-y-3.5">
+        {error && <p className="rounded bg-danger-soft px-2.5 py-1.5 text-xs text-danger">{error}</p>}
+        {!isOwner && (
+          <div className={SECTION_CLS}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="block text-xs font-medium text-ink-muted">Trip Owner</span>
+                <span className="truncate text-sm font-semibold text-ink">{ownerName}</span>
+              </div>
+              {roleLabel && (
+                <span className="shrink-0 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-ink-muted">
+                  {roleLabel}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
         <ReadOnlyField label="Trip Title" value={trip.title} />
         <ReadOnlyField label="Dates" value={[trip.start_date, trip.end_date].filter(Boolean).join(' – ') || 'TBD'} />
         <ReadOnlyField label="Default Timezone" value={trip.timezone || trip.default_timezone} />
         <ReadOnlyField label="Notes" value={trip.notes} />
+        {!isOwner && (
+          <div className="flex items-center justify-between border-t border-border pt-3">
+            <button
+              type="button"
+              onClick={handleUnlink}
+              disabled={saving}
+              className="text-xs font-medium text-danger hover:underline disabled:opacity-50"
+            >
+              {saving ? 'Unlinking…' : 'Unlink trip'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onClose?.()}
+              disabled={saving}
+              className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted hover:bg-surface-subtle hover:text-ink disabled:opacity-50"
+            >
+              Close
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -344,6 +403,21 @@ function TripDetailsForm({ vm, trip, canEdit, onReload, onClose, onCascadeMessag
   return (
     <form onSubmit={handleSave} className="space-y-3.5">
       {error && <p className="rounded bg-danger-soft px-2.5 py-1.5 text-xs text-danger">{error}</p>}
+      {!isOwner && (
+        <div className={SECTION_CLS}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-ink-muted">Trip Owner</span>
+              <span className="truncate text-sm font-semibold text-ink">{ownerName}</span>
+            </div>
+            {roleLabel && (
+              <span className="shrink-0 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-ink-muted">
+                {roleLabel}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       <div className={SECTION_CLS}>
         <div>
           <label className={LABEL_CLS}>Trip Title</label>
@@ -454,14 +528,25 @@ function TripDetailsForm({ vm, trip, canEdit, onReload, onClose, onCascadeMessag
         </div>
       </div>
       <div className="flex items-center justify-between border-t border-border pt-3">
-        <button
-          type="button"
-          onClick={handleDelete}
-          disabled={saving}
-          className="text-xs font-medium text-danger hover:underline disabled:opacity-50"
-        >
-          Delete trip
-        </button>
+        {isOwner ? (
+          <button
+            type="button"
+            onClick={handleDelete}
+            disabled={saving}
+            className="text-xs font-medium text-danger hover:underline disabled:opacity-50"
+          >
+            Delete trip
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleUnlink}
+            disabled={saving}
+            className="text-xs font-medium text-danger hover:underline disabled:opacity-50"
+          >
+            {saving ? 'Unlinking…' : 'Unlink trip'}
+          </button>
+        )}
         <div className="flex items-center gap-2">
           <button
             type="button"

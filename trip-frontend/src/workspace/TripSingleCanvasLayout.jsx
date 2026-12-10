@@ -153,7 +153,15 @@ export default function TripSingleCanvasLayout() {
   };
 
   const handleLeaveTrip = async () => {
-    if (!rawTrip || !window.confirm(`Leave "${rawTrip.title}"? You will lose access unless re-invited.`)) return;
+    setMenuOpen(false);
+    if (
+      !rawTrip ||
+      !window.confirm(
+        `Unlink "${rawTrip.title}"? This will remove the trip from your list until you are re-invited.`,
+      )
+    ) {
+      return;
+    }
     try {
       await api.json(`/api/trips/trips/${rawTrip.id}/leave/`, { method: 'POST' });
       navigate('/trips');
@@ -427,13 +435,21 @@ export default function TripSingleCanvasLayout() {
                   >
                     {exporting ? 'Exporting…' : 'Export .zip'}
                   </button>
-                  {vm.isOwner && (
+                  {vm.isOwner ? (
                     <button
                       type="button"
                       onClick={handleDeleteTrip}
                       className="flex min-h-10 w-full items-center border-t border-border px-3.5 text-left text-sm font-medium text-danger hover:bg-danger-soft"
                     >
                       Delete Trip
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleLeaveTrip}
+                      className="flex min-h-10 w-full items-center border-t border-border px-3.5 text-left text-sm font-medium text-danger hover:bg-danger-soft"
+                    >
+                      Unlink Trip
                     </button>
                   )}
                 </div>

@@ -284,7 +284,7 @@ export default function TripListPage() {
             <p className="text-base font-semibold text-ink">Plan your first trip</p>
             <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-ink-muted">
               Organize any trip into <strong className="font-semibold text-ink">Legs → Days → Stops</strong>, attach
-              bookings &amp; PDFs, and export a single travel dossier.
+              bookings &amp; PDFs, and export a single travel dossier — or start with a 2-leg, 6-day sample trip.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -300,7 +300,7 @@ export default function TripListPage() {
                 disabled={loadingSample}
                 className="min-h-9 rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink hover:border-accent disabled:opacity-50"
               >
-                {loadingSample ? 'Loading sample…' : 'Load Sample Trip'}
+                {loadingSample ? 'Creating sample…' : 'Create a sample Trip'}
               </button>
             </div>
           </div>
