@@ -9,7 +9,7 @@ from django.utils.dateparse import parse_date
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.parsers import MultiPartParser
+from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -317,13 +317,22 @@ class TripViewSet(TripAccessMixin, viewsets.ModelViewSet):
         response['Content-Disposition'] = f'attachment; filename="{transfer.export_filename(trips)}"'
         return response
 
-    @action(detail=False, methods=['post'], url_path='import', parser_classes=[MultiPartParser])
+    @action(detail=False, methods=['post'], url_path='import', parser_classes=[MultiPartParser, JSONParser])
     def import_trips(self, request):
         upload = request.FILES.get('file')
-        if not upload:
-            return Response({'detail': 'Choose a trip export file.'}, status=status.HTTP_400_BAD_REQUEST)
+        load_file = lambda name: None
         try:
-            payload, load_file = transfer.read_bundle(upload)
+            if upload:
+                payload, load_file = transfer.read_bundle(upload)
+            elif isinstance(request.data, dict) and 'raw_text' in request.data:
+                payload = transfer.parse_json_text(request.data.get('raw_text') or '')
+            elif isinstance(request.data, dict) and request.data:
+                payload = request.data
+            else:
+                return Response({'detail': 'Choose a trip export file or paste trip JSON.'}, status=status.HTTP_400_BAD_REQUEST)
+            # Allow pasting a single trip object without the outer {"trips": [...]} wrapper
+            if isinstance(payload, dict) and 'trips' not in payload and payload.get('title'):
+                payload = {'version': transfer.FORMAT_VERSION, 'trips': [payload], 'files': {}}
             trips, counts = transfer.import_payload(request.user, payload, load_file)
         except transfer.TransferError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -333,6 +342,34 @@ class TripViewSet(TripAccessMixin, viewsets.ModelViewSet):
             {'trips': TripListSerializer(trips, many=True, context={'request': request}).data, 'counts': counts},
             status=status.HTTP_201_CREATED,
         )
+
+    @action(detail=True, methods=['post'], url_path='import-merge', parser_classes=[MultiPartParser, JSONParser])
+    def import_merge(self, request, pk=None):
+        """Incrementally merge AI/JSON legs, lodgings, days, stops, ideas, and todos into this trip."""
+        trip = self.get_object()
+        if not can_edit_trip(trip, request.user):
+            return Response({'detail': 'Only trip owners and editors can import into this trip.'}, status=status.HTTP_403_FORBIDDEN)
+
+        dry_run_param = str(request.query_params.get('dry_run', '')).strip().lower() in ('1', 'true', 'yes')
+        dry_run_body = bool(request.data.get('dry_run')) if isinstance(request.data, dict) else False
+        dry_run = dry_run_param or dry_run_body
+
+        upload = request.FILES.get('file')
+        try:
+            if upload:
+                payload, _ = transfer.read_bundle(upload)
+            elif isinstance(request.data, dict) and 'raw_text' in request.data:
+                payload = transfer.parse_json_text(request.data.get('raw_text') or '')
+            elif isinstance(request.data, dict) and request.data:
+                payload = {k: v for k, v in request.data.items() if k != 'dry_run'}
+            else:
+                return Response({'detail': 'Paste JSON or choose a .json/.zip file to merge.'}, status=status.HTTP_400_BAD_REQUEST)
+            summary = transfer.merge_trip_payload(trip, request.user, payload, dry_run=dry_run)
+        except transfer.TransferError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except (KeyError, TypeError, ValueError) as exc:
+            return Response({'detail': f'Import JSON is malformed: {exc}'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(summary, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get'])
     def report(self, request, pk=None):

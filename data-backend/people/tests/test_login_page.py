@@ -11,19 +11,19 @@ User = get_user_model()
 
 
 class SafeLoginNextTests(TestCase):
-    def test_defaults_to_people_app(self):
-        self.assertEqual(safe_login_next(None), '/app/people/')
-        self.assertEqual(safe_login_next(''), '/app/people/')
+    def test_defaults_to_trips_app(self):
+        self.assertEqual(safe_login_next(None), '/app/trips/')
+        self.assertEqual(safe_login_next(''), '/app/trips/')
 
     def test_allows_app_paths(self):
         self.assertEqual(safe_login_next('/app/gallery/'), '/app/gallery/')
-        self.assertEqual(safe_login_next('alice/gallery/'), '/app/people/')
+        self.assertEqual(safe_login_next('alice/gallery/'), '/app/trips/')
         self.assertEqual(safe_login_next('/alice/gallery'), '/alice/gallery')
 
     def test_rejects_open_redirects(self):
-        self.assertEqual(safe_login_next('https://evil.example/'), '/app/people/')
-        self.assertEqual(safe_login_next('//evil.example/'), '/app/people/')
-        self.assertEqual(safe_login_next('/app/people/\nhttps://evil.example/'), '/app/people/')
+        self.assertEqual(safe_login_next('https://evil.example/'), '/app/trips/')
+        self.assertEqual(safe_login_next('//evil.example/'), '/app/trips/')
+        self.assertEqual(safe_login_next('/app/people/\nhttps://evil.example/'), '/app/trips/')
 
 
 class LoginPageResumeTests(TestCase):
@@ -46,31 +46,31 @@ class LoginPageResumeTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get('/')
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response['Location'], '/app/people/')
+        self.assertEqual(response['Location'], '/app/trips/')
 
     def test_session_user_honors_safe_next(self):
         self.client.force_login(self.user)
-        response = self.client.get('/login/', {'next': '/app/trips/'})
+        response = self.client.get('/login/', {'next': '/app/people/'})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response['Location'], '/app/trips/')
+        self.assertEqual(response['Location'], '/app/people/')
 
     def test_session_user_rejects_external_next(self):
         self.client.force_login(self.user)
         response = self.client.get('/login/', {'next': 'https://evil.example/'})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response['Location'], '/app/people/')
+        self.assertEqual(response['Location'], '/app/trips/')
 
     def test_valid_jwt_cookie_is_sent_to_app(self):
         self.client.cookies['auth-token'] = str(AccessToken.for_user(self.user))
         response = self.client.get('/')
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response['Location'], '/app/people/')
+        self.assertEqual(response['Location'], '/app/trips/')
 
     def test_refresh_jwt_cookie_is_sent_to_app(self):
         self.client.cookies['refresh-token'] = str(RefreshToken.for_user(self.user))
         response = self.client.get('/')
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response['Location'], '/app/people/')
+        self.assertEqual(response['Location'], '/app/trips/')
 
     def test_expired_jwt_cookie_stays_on_login(self):
         token = AccessToken.for_user(self.user)

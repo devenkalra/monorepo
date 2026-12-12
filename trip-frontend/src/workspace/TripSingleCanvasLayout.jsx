@@ -16,6 +16,7 @@ import {
 } from '@bldrdojo/nudges';
 import { addDaysIso, buildTripViewModel, makeInspectParam } from './tripModel';
 import { TRIP_SCREEN_LABELS, TRIP_TIPS } from '../nudges/tripTips';
+import AiJsonImportModal from './AiJsonImportModal';
 
 const VIEW_TABS = [
   { to: 'itinerary', label: 'Itinerary' },
@@ -37,6 +38,7 @@ export default function TripSingleCanvasLayout() {
   const [error, setError] = useState('');
   const [cascadeToast, setCascadeToast] = useState(() => location.state?.importNotice || '');
   const [shareOpen, setShareOpen] = useState(false);
+  const [aiImportOpen, setAiImportOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -313,7 +315,7 @@ export default function TripSingleCanvasLayout() {
         <header className="flex h-14 w-full items-center justify-between gap-2 px-4 sm:px-6 lg:px-8">
           {/* Left: AppsMenu + Back to /trips + Trip Title */}
           <div className="flex min-w-0 items-center gap-1.5">
-            <AppsMenu />
+            <AppsMenu current="trips" />
             <Link
               to="/trips"
               className="inline-flex min-h-11 shrink-0 items-center rounded-full px-2 text-sm font-medium text-ink-muted hover:bg-surface-subtle hover:text-ink"
@@ -419,6 +421,18 @@ export default function TripSingleCanvasLayout() {
                   >
                     Trip Settings
                   </button>
+                  {vm.canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setAiImportOpen(true);
+                      }}
+                      className="flex min-h-10 w-full items-center px-3.5 text-left text-sm font-medium text-ink hover:bg-surface-subtle"
+                    >
+                      Import / Merge AI JSON
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleCopyTrip}
@@ -546,6 +560,17 @@ export default function TripSingleCanvasLayout() {
           trip={vm.raw}
           onClose={() => setShareOpen(false)}
           onChanged={() => loadTrip({ silent: true })}
+        />
+      )}
+
+      {/* Incremental AI JSON Import Modal */}
+      {aiImportOpen && vm && (
+        <AiJsonImportModal
+          mode="merge"
+          vm={vm}
+          onClose={() => setAiImportOpen(false)}
+          onReload={() => loadTrip({ silent: true })}
+          onMerged={(summaryText) => setCascadeToast(`Merged AI JSON: ${summaryText}`)}
         />
       )}
 

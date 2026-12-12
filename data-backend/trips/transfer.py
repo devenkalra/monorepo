@@ -551,7 +551,10 @@ class _Importer:
                 sort_order=row.get('sort_order') or 0,
             )
             self._stamp(TripLeg, leg.pk, row)
-            leg_map[row['pk']] = leg
+            if row.get('pk') is not None:
+                leg_map[row['pk']] = leg
+            if leg.name:
+                leg_map[f"name:{leg.name.strip().lower()}"] = leg
             self.counts['legs'] += 1
 
         lodging_map = {}
@@ -574,7 +577,10 @@ class _Importer:
                 check_out_time=_time(row.get('check_out_time')),
             )
             self._stamp(TripLodging, lodging.pk, row)
-            lodging_map[row['pk']] = lodging
+            if row.get('pk') is not None:
+                lodging_map[row['pk']] = lodging
+            if lodging.name:
+                lodging_map[f"name:{lodging.name.strip().lower()}"] = lodging
             self.counts['lodgings'] += 1
             for att in row.get('attachments') or []:
                 self._attachment(att, lodging=lodging)
@@ -583,6 +589,16 @@ class _Importer:
         stop_map = {}
         pending_media = list(data.get('media') or [])
         for day_data in data.get('days') or []:
+            day_leg = leg_map.get(day_data.get('leg_pk')) or (
+                leg_map.get(f"name:{str(day_data.get('leg_name')).strip().lower()}")
+                if day_data.get('leg_name')
+                else None
+            )
+            day_lodging = lodging_map.get(day_data.get('lodging_pk')) or (
+                lodging_map.get(f"name:{str(day_data.get('lodging_name')).strip().lower()}")
+                if day_data.get('lodging_name')
+                else None
+            )
             day = TripDay.objects.create(
                 user=user,
                 trip=trip,
@@ -591,23 +607,36 @@ class _Importer:
                 notes=day_data.get('notes') or '',
                 journal=day_data.get('journal') or '',
                 timezone=day_data.get('timezone') or '',
-                lodging=lodging_map.get(day_data.get('lodging_pk')),
-                leg=leg_map.get(day_data.get('leg_pk')),
+                lodging=day_lodging,
+                leg=day_leg,
                 sort_order=day_data.get('sort_order') or 0,
             )
             self._stamp(TripDay, day.pk, day_data)
-            day_map[day_data['pk']] = day
+            if day_data.get('pk') is not None:
+                day_map[day_data['pk']] = day
             self.counts['days'] += 1
             pending_media.extend(day_data.get('media') or [])
 
             for stop_data in day_data.get('stops') or []:
-                stop = self._stop(stop_data, trip=trip, day=day, leg=leg_map.get(stop_data.get('leg_pk')))
-                stop_map[stop_data['pk']] = stop
+                stop_leg = leg_map.get(stop_data.get('leg_pk')) or (
+                    leg_map.get(f"name:{str(stop_data.get('leg_name')).strip().lower()}")
+                    if stop_data.get('leg_name')
+                    else None
+                )
+                stop = self._stop(stop_data, trip=trip, day=day, leg=stop_leg)
+                if stop_data.get('pk') is not None:
+                    stop_map[stop_data['pk']] = stop
                 pending_media.extend(stop_data.get('media') or [])
 
         for stop_data in data.get('ideas') or []:
-            stop = self._stop(stop_data, trip=trip, day=None, leg=leg_map.get(stop_data.get('leg_pk')))
-            stop_map[stop_data['pk']] = stop
+            idea_leg = leg_map.get(stop_data.get('leg_pk')) or (
+                leg_map.get(f"name:{str(stop_data.get('leg_name')).strip().lower()}")
+                if stop_data.get('leg_name')
+                else None
+            )
+            stop = self._stop(stop_data, trip=trip, day=None, leg=idea_leg)
+            if stop_data.get('pk') is not None:
+                stop_map[stop_data['pk']] = stop
             pending_media.extend(stop_data.get('media') or [])
 
         for row in pending_media:
@@ -705,3 +734,392 @@ class _Importer:
             self.counts['comments'] += 1
 
         return trip
+
+
+# ---------------------------------------------------------------- incremental merge
+
+_CODE_FENCE_RE = re.compile(r'^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$', re.DOTALL | re.IGNORECASE)
+
+
+def parse_json_text(raw_text):
+    """Parse JSON from raw AI output, stripping optional markdown ```json fences."""
+    if not isinstance(raw_text, str):
+        raise TransferError('Expected JSON text.')
+    cleaned = raw_text.strip()
+    match = _CODE_FENCE_RE.match(cleaned)
+    if match:
+        cleaned = match.group(1).strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise TransferError(f'Invalid JSON: {exc}') from exc
+
+
+def _norm_key(value):
+    return re.sub(r'\s+', ' ', (value or '').strip().lower())
+
+
+def _unwrap_single_trip(payload):
+    """Accept either {version, trips: [trip]} or a direct trip/partial fragment dict."""
+    if not isinstance(payload, dict):
+        raise TransferError('Expected a JSON object.')
+    if 'trips' in payload:
+        trips = payload.get('trips')
+        if not isinstance(trips, list) or not trips:
+            raise TransferError('JSON "trips" must be a non-empty list.')
+        if not isinstance(trips[0], dict):
+            raise TransferError('First entry in "trips" must be an object.')
+        return trips[0]
+    return payload
+
+
+def merge_trip_payload(trip, user, payload, *, dry_run=False):
+    """Incrementally merge legs, lodgings, days, stops, ideas, and todos into an existing Trip.
+
+    Never deletes existing records and never overwrites non-blank user-edited fields.
+    When dry_run=True, runs inside an atomic block and rolls back so counts & preview are exact.
+    """
+    data = _unwrap_single_trip(payload)
+    added = {'legs': 0, 'lodgings': 0, 'days': 0, 'stops': 0, 'ideas': 0, 'todos': 0}
+    updated = {'legs': 0, 'lodgings': 0, 'days': 0}
+    skipped = {'stops': 0, 'ideas': 0, 'todos': 0}
+    items_preview = []
+
+    with transaction.atomic():
+        # 1. Fill blank trip-level fields only
+        trip_dirty = False
+        for field in ('description', 'notes', 'timezone'):
+            incoming = (data.get(field) or '').strip()
+            if incoming and not (getattr(trip, field) or '').strip():
+                setattr(trip, field, incoming)
+                trip_dirty = True
+
+        # 2. Legs (match by case-insensitive name)
+        leg_by_pk = {}
+        leg_by_name = {}
+        existing_legs = list(trip.legs.all().order_by('sort_order', 'id'))
+        max_leg_order = max((l.sort_order for l in existing_legs), default=-1)
+        for leg in existing_legs:
+            leg_by_pk[leg.pk] = leg
+            if leg.name:
+                leg_by_name[_norm_key(leg.name)] = leg
+
+        for row in data.get('legs') or []:
+            name = (row.get('name') or '').strip()
+            if not name:
+                continue
+            key = _norm_key(name)
+            leg = leg_by_name.get(key)
+            if leg is None:
+                max_leg_order += 1
+                leg = TripLeg.objects.create(
+                    user=trip.user,
+                    trip=trip,
+                    name=name,
+                    location=(row.get('location') or '').strip(),
+                    timezone=(row.get('timezone') or '').strip(),
+                    notes=(row.get('notes') or '').strip(),
+                    sort_order=max_leg_order,
+                )
+                leg_by_name[key] = leg
+                added['legs'] += 1
+                items_preview.append({'type': 'leg', 'label': leg.name})
+            else:
+                changed = False
+                for field in ('location', 'timezone', 'notes'):
+                    incoming = (row.get(field) or '').strip()
+                    if incoming and not (getattr(leg, field) or '').strip():
+                        setattr(leg, field, incoming)
+                        changed = True
+                if changed:
+                    leg.save(update_fields=['location', 'timezone', 'notes'])
+                    updated['legs'] += 1
+            if row.get('pk') is not None:
+                leg_by_pk[row['pk']] = leg
+
+        def resolve_leg(row):
+            if row.get('leg_pk') is not None and row['leg_pk'] in leg_by_pk:
+                return leg_by_pk[row['leg_pk']]
+            if row.get('leg_name'):
+                return leg_by_name.get(_norm_key(row['leg_name']))
+            return None
+
+        # 3. Lodgings (match by case-insensitive name or non-empty confirmation)
+        lodging_by_pk = {}
+        lodging_by_name = {}
+        lodging_by_conf = {}
+        for ldg in trip.lodgings.all():
+            lodging_by_pk[ldg.pk] = ldg
+            if ldg.name:
+                lodging_by_name[_norm_key(ldg.name)] = ldg
+            if ldg.confirmation:
+                lodging_by_conf[_norm_key(ldg.confirmation)] = ldg
+
+        pending_lodging_dates = []
+        for row in data.get('lodgings') or []:
+            name = (row.get('name') or '').strip()
+            if not name:
+                continue
+            conf = (row.get('confirmation') or '').strip()
+            ldg = lodging_by_name.get(_norm_key(name)) or (lodging_by_conf.get(_norm_key(conf)) if conf else None)
+            if ldg is None:
+                ldg = TripLodging.objects.create(
+                    user=trip.user,
+                    trip=trip,
+                    name=name,
+                    address=(row.get('address') or '').strip(),
+                    phone=(row.get('phone') or '').strip(),
+                    url=(row.get('url') or '').strip(),
+                    confirmation=conf,
+                    status=_normalize_lodging_status(row.get('status'), conf),
+                    price=_decimal(row.get('price')),
+                    currency=(row.get('currency') or '').strip(),
+                    person=(row.get('person') or '').strip(),
+                    notes=(row.get('notes') or '').strip(),
+                    check_in_time=_time(row.get('check_in_time')),
+                    check_out_time=_time(row.get('check_out_time')),
+                )
+                lodging_by_name[_norm_key(name)] = ldg
+                if conf:
+                    lodging_by_conf[_norm_key(conf)] = ldg
+                added['lodgings'] += 1
+                items_preview.append({'type': 'stay', 'label': ldg.name})
+            else:
+                changed = False
+                for field in ('address', 'phone', 'url', 'confirmation', 'currency', 'person', 'notes'):
+                    incoming = (row.get(field) or '').strip()
+                    if incoming and not (getattr(ldg, field) or '').strip():
+                        setattr(ldg, field, incoming)
+                        changed = True
+                if ldg.price is None and _decimal(row.get('price')) is not None:
+                    ldg.price = _decimal(row.get('price'))
+                    changed = True
+                if ldg.check_in_time is None and _time(row.get('check_in_time')) is not None:
+                    ldg.check_in_time = _time(row.get('check_in_time'))
+                    changed = True
+                if ldg.check_out_time is None and _time(row.get('check_out_time')) is not None:
+                    ldg.check_out_time = _time(row.get('check_out_time'))
+                    changed = True
+                if changed:
+                    ldg.save()
+                    updated['lodgings'] += 1
+            if row.get('pk') is not None:
+                lodging_by_pk[row['pk']] = ldg
+            for d_str in row.get('day_dates') or []:
+                parsed = _date(d_str)
+                if parsed:
+                    pending_lodging_dates.append((parsed, ldg))
+
+        def resolve_lodging(row):
+            if row.get('lodging_pk') is not None and row['lodging_pk'] in lodging_by_pk:
+                return lodging_by_pk[row['lodging_pk']]
+            if row.get('lodging_name'):
+                return lodging_by_name.get(_norm_key(row['lodging_name']))
+            return None
+
+        # 4. Days + Scheduled Stops (match day by date; deduplicate stops by text + start_time)
+        day_by_date = {d.date: d for d in trip.days.all().prefetch_related('stops')}
+        max_day_order = max((d.sort_order for d in day_by_date.values()), default=-1)
+        all_dates = set(day_by_date.keys())
+
+        for day_data in data.get('days') or []:
+            day_date = _date(day_data.get('date'))
+            if not day_date:
+                continue
+            all_dates.add(day_date)
+            day = day_by_date.get(day_date)
+            day_leg = resolve_leg(day_data)
+            day_lodging = resolve_lodging(day_data)
+
+            if day is None:
+                max_day_order += 1
+                day = TripDay.objects.create(
+                    user=trip.user,
+                    trip=trip,
+                    date=day_date,
+                    title=(day_data.get('title') or '').strip(),
+                    notes=(day_data.get('notes') or '').strip(),
+                    journal=(day_data.get('journal') or '').strip(),
+                    timezone=(day_data.get('timezone') or '').strip(),
+                    lodging=day_lodging,
+                    leg=day_leg,
+                    sort_order=max_day_order,
+                )
+                day_by_date[day_date] = day
+                added['days'] += 1
+                items_preview.append({
+                    'type': 'day',
+                    'label': f"{day_date.isoformat()}{f' · {day.title}' if day.title else ''}",
+                })
+                existing_stops = []
+            else:
+                changed = False
+                for field in ('title', 'notes', 'timezone'):
+                    incoming = (day_data.get(field) or '').strip()
+                    if incoming and not (getattr(day, field) or '').strip():
+                        setattr(day, field, incoming)
+                        changed = True
+                if day.leg is None and day_leg is not None:
+                    day.leg = day_leg
+                    changed = True
+                if day.lodging is None and day_lodging is not None:
+                    day.lodging = day_lodging
+                    changed = True
+                if changed:
+                    day.save()
+                    updated['days'] += 1
+                existing_stops = list(day.stops.all())
+
+            existing_stop_keys = set()
+            existing_stop_texts = set()
+            max_stop_order = -1
+            for s in existing_stops:
+                t_key = _norm_key(s.text)
+                existing_stop_texts.add(t_key)
+                existing_stop_keys.add((t_key, s.start_time))
+                if s.sort_order > max_stop_order:
+                    max_stop_order = s.sort_order
+
+            for stop_data in day_data.get('stops') or []:
+                text = (stop_data.get('text') or '').strip()
+                if not text:
+                    continue
+                t_key = _norm_key(text)
+                s_time = _time(stop_data.get('start_time'))
+                is_dup = (t_key, s_time) in existing_stop_keys or (s_time is None and t_key in existing_stop_texts)
+                if is_dup:
+                    skipped['stops'] += 1
+                    continue
+                max_stop_order += 1
+                TripStop.objects.create(
+                    user=trip.user,
+                    trip=trip,
+                    day=day,
+                    leg=resolve_leg(stop_data) or day.leg,
+                    text=text,
+                    kind=stop_data.get('kind') or TripStop.KIND_ACTIVITY,
+                    travel_mode=stop_data.get('travel_mode') or '',
+                    description=(stop_data.get('description') or '').strip(),
+                    loc=(stop_data.get('loc') or '').strip(),
+                    arrive_loc=(stop_data.get('arrive_loc') or '').strip(),
+                    cat=(stop_data.get('cat') or '').strip(),
+                    price=_decimal(stop_data.get('price')),
+                    currency=(stop_data.get('currency') or '').strip(),
+                    person=(stop_data.get('person') or '').strip(),
+                    confirmation=(stop_data.get('confirmation') or '').strip(),
+                    status=_normalize_stop_status(stop_data.get('status')),
+                    done=bool(stop_data.get('done', False)),
+                    start_time=s_time,
+                    duration_minutes=stop_data.get('duration_minutes'),
+                    timezone=(stop_data.get('timezone') or '').strip(),
+                    arrive_timezone=(stop_data.get('arrive_timezone') or '').strip(),
+                    extra=stop_data.get('extra') or {},
+                    sort_order=max_stop_order,
+                )
+                existing_stop_keys.add((t_key, s_time))
+                existing_stop_texts.add(t_key)
+                added['stops'] += 1
+                items_preview.append({
+                    'type': 'stop',
+                    'label': f"{day_date.isoformat()} · {text}",
+                })
+
+        # Link any lodgings that specified day_dates
+        for d_date, ldg in pending_lodging_dates:
+            day = day_by_date.get(d_date)
+            if day and day.lodging is None:
+                day.lodging = ldg
+                day.save(update_fields=['lodging'])
+                updated['days'] += 1
+
+        # Auto-expand trip start_date / end_date if new days extend beyond current range
+        if all_dates:
+            min_d = min(all_dates)
+            max_d = max(all_dates)
+            if trip.start_date is None or min_d < trip.start_date:
+                trip.start_date = min_d
+                trip_dirty = True
+            if trip.end_date is None or max_d > trip.end_date:
+                trip.end_date = max_d
+                trip_dirty = True
+        if trip_dirty:
+            trip.save()
+
+        # 5. Ideas (unscheduled stops; deduplicate by normalized text)
+        existing_ideas = list(trip.stops.filter(day__isnull=True))
+        existing_idea_keys = {_norm_key(s.text) for s in existing_ideas}
+        max_idea_order = max((s.sort_order for s in existing_ideas), default=-1)
+        for idea_data in data.get('ideas') or []:
+            text = (idea_data.get('text') or '').strip()
+            if not text:
+                continue
+            t_key = _norm_key(text)
+            if t_key in existing_idea_keys:
+                skipped['ideas'] += 1
+                continue
+            max_idea_order += 1
+            TripStop.objects.create(
+                user=trip.user,
+                trip=trip,
+                day=None,
+                leg=resolve_leg(idea_data),
+                text=text,
+                kind=idea_data.get('kind') or TripStop.KIND_ACTIVITY,
+                travel_mode=idea_data.get('travel_mode') or '',
+                description=(idea_data.get('description') or '').strip(),
+                loc=(idea_data.get('loc') or '').strip(),
+                arrive_loc=(idea_data.get('arrive_loc') or '').strip(),
+                cat=(idea_data.get('cat') or '').strip(),
+                price=_decimal(idea_data.get('price')),
+                currency=(idea_data.get('currency') or '').strip(),
+                person=(idea_data.get('person') or '').strip(),
+                confirmation=(idea_data.get('confirmation') or '').strip(),
+                status=_normalize_stop_status(idea_data.get('status') or TripStop.STATUS_OPTION),
+                done=bool(idea_data.get('done', False)),
+                start_time=_time(idea_data.get('start_time')),
+                duration_minutes=idea_data.get('duration_minutes'),
+                timezone=(idea_data.get('timezone') or '').strip(),
+                arrive_timezone=(idea_data.get('arrive_timezone') or '').strip(),
+                extra=idea_data.get('extra') or {},
+                sort_order=max_idea_order,
+            )
+            existing_idea_keys.add(t_key)
+            added['ideas'] += 1
+            items_preview.append({'type': 'idea', 'label': text})
+
+        # 6. Todos (deduplicate by normalized text)
+        existing_todos = list(trip.todos.all())
+        existing_todo_keys = {_norm_key(t.text) for t in existing_todos}
+        max_todo_order = max((t.sort_order for t in existing_todos), default=-1)
+        for row in data.get('todos') or []:
+            text = (row.get('text') or '').strip()
+            if not text:
+                continue
+            t_key = _norm_key(text)
+            if t_key in existing_todo_keys:
+                skipped['todos'] += 1
+                continue
+            max_todo_order += 1
+            TripTodo.objects.create(
+                user=trip.user,
+                trip=trip,
+                text=text,
+                category=(row.get('category') or '')[:60],
+                done=bool(row.get('done', False)),
+                sort_order=max_todo_order,
+            )
+            existing_todo_keys.add(t_key)
+            added['todos'] += 1
+            items_preview.append({'type': 'todo', 'label': text})
+
+        if dry_run:
+            transaction.set_rollback(True)
+
+    return {
+        'dry_run': bool(dry_run),
+        'added': added,
+        'updated': updated,
+        'skipped': skipped,
+        'items_preview': items_preview[:50],
+        'total_preview_items': len(items_preview),
+    }

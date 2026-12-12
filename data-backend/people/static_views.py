@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
-DEFAULT_APP_URL = '/app/people/'
+DEFAULT_APP_URL = '/app/trips/'
 _GALLERY_NEXT_RE = re.compile(r'^/[^/]+/gallery(?:/|$)')
 
 

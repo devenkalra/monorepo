@@ -5,6 +5,7 @@ import { getLoginUrl } from '../utils/apiUrl';
 import AppsMenu from '../components/AppsMenu';
 import { formatRange } from './tripModel';
 import { createSampleTrip } from '../nudges/tripTips';
+import AiJsonImportModal from './AiJsonImportModal';
 
 export default function TripListPage() {
   const navigate = useNavigate();
@@ -18,6 +19,7 @@ export default function TripListPage() {
   const [endDate, setEndDate] = useState('');
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [showAiImport, setShowAiImport] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [copyingId, setCopyingId] = useState(null);
 
@@ -189,13 +191,26 @@ export default function TripListPage() {
       {/* Top Bar */}
       <header className="flex h-14 items-center justify-between border-b border-border bg-surface px-4">
         <div className="flex items-center gap-2.5">
-          <AppsMenu />
+          <AppsMenu current="trips" />
           <h1 className="text-sm font-semibold text-ink">Trips</h1>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAiImport(true)}
+            className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-subtle"
+          >
+            Import AI JSON
+          </button>
           <label className="cursor-pointer rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-subtle">
-            {importing ? 'Importing…' : 'Import .zip'}
-            <input type="file" accept=".zip" onChange={handleImportZip} disabled={importing} className="hidden" />
+            {importing ? 'Importing…' : 'Import .zip / .json'}
+            <input
+              type="file"
+              accept=".zip,.json,application/zip,application/json"
+              onChange={handleImportZip}
+              disabled={importing}
+              className="hidden"
+            />
           </label>
           {trips.length > 0 && (
             <button
@@ -341,6 +356,19 @@ export default function TripListPage() {
           </div>
         )}
       </main>
+      {showAiImport && (
+        <AiJsonImportModal
+          mode="create"
+          onClose={() => setShowAiImport(false)}
+          onCreated={(firstId) => {
+            if (firstId) {
+              navigate(`/trips/${firstId}/itinerary`);
+            } else {
+              loadTrips();
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
