@@ -7,6 +7,13 @@
 devenkalra.com/backend/db.sqlite3
 devenkalra.com/backend/.env
 devenkalra.com/backend/media
+devenkalra.com/backend/contacts_mgmt
+devenkalra.com/backend/contacts_data
+navayug.com/backend/db.sqlite3
+navayug.com/backend/.env
+navayug.com/backend/media
+**/token_*.json
+**/credentials.json
 **/node_modules
 **/.venv
 **/venv
